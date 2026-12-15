@@ -3,7 +3,7 @@
 
 import { api } from "./api.js";
 import { store, team, canChange, personName, ROLE_NAMES, ROLE_MEANS, job, photo, report, photosOf, reportsOf, blocksOf, commentsOn,
-  allJobs, allReports, recentActivity, isSubmitted, isSigned, isLocked, reportTime, photoTime, loadShares, shareFor } from "./store.js";
+  allJobs, allReports, recentActivity, isSubmitted, isSigned, isLocked, reportTime, photoTime, loadShares, shareFor, knowsSignoff, requiresSignoff, keepSignoff, refreshPlan } from "./store.js";
 import * as editor from "./editor.js";
 import * as sending from "./send.js";
 import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip } from "./dom.js";
@@ -136,8 +136,9 @@ const filtered = (list) => list.filter((r) => ui.reportFilter === "all" || (ui.r
 export const reportsFirst = () => { const r = filtered(allReports().filter((x) => job(x.data.jobID)))[0]; return r ? { kind: "report", id: r.id } : null; };
 
 // ---------------------------------------------------------------- Team
-export function teamPage() {
+export function teamPage(route) {
   const t = team();
+  freshSetting(route);
   const box = h("div", { class: "page narrow" }, h("header", { class: "page-head" }, h("p", { class: "overline", text: t.name }), h("h1", { text: "Team" }),
     h("p", { class: "muted", text: "Everyone who can see this company's jobs, photos and reports. People are added and removed in the Flyby Reports app by a team admin." })));
   const list = h("ul", { class: "people" });
@@ -153,7 +154,58 @@ export function teamPage() {
       h("span", { class: "person-main" }, h("span", { class: "item-title", text: email }), h("span", { class: "item-sub", text: "Invited. They join when they sign in with this email address." })),
       h("span", { class: "person-role" }, h("span", { class: "chip chip-draft", text: ROLE_NAMES[(t.inviteRoles || {})[email]] || "Editor" }))));
   }
-  return add(box, list);
+  return add(box, list, signoffSetting(t, route));
+}
+
+// "Require sign-off before sending": one setting for the whole company, the same one the phones show. A team admin
+// gets the switch; everyone else sees what it is set to. A service that does not know the setting says nothing about
+// it, and then nothing is shown (a switch that could not be saved would be worse than none).
+const SIGNOFF_NAME = "Require sign-off before sending", SIGNOFF_MEANS = "A client or manager has to sign off a report before it can be sent to the client.";
+const setting = { saving: false, problem: "", asked: 0, team: "" };
+function signoffSetting(t, route) {
+  if (!knowsSignoff(t)) return null;
+  if (setting.team !== t.id) { setting.team = t.id; setting.problem = ""; setting.saving = false; }
+  const on = requiresSignoff(t);
+  const words = (...more) => h("span", { class: "switch-words" }, h("span", { class: "switch-name", id: "signoff-name", text: SIGNOFF_NAME }), h("span", { class: "style-note", id: "signoff-means", text: SIGNOFF_MEANS }), ...more);
+  const box = h("section", { class: "block", id: "team-settings", "aria-labelledby": "team-settings-h" }, h("h2", { id: "team-settings-h", text: "Reports" }));
+  if (t.role !== "owner") {
+    return add(box, h("div", { class: "switch switch-fixed", id: "signoff-fixed" },
+      words(h("span", { class: "style-note", id: "signoff-by", text: "Set by your team admin." })),
+      h("span", { class: on ? "chip chip-ok" : "chip chip-draft", id: "signoff-state" }, on && icon("check"), on ? "On" : "Off")));
+  }
+  const input = h("input", { type: "checkbox", role: "switch", id: "signoff-switch", checked: on, disabled: setting.saving, "aria-describedby": "signoff-means", onchange: async (ev) => {
+    const want = ev.target.checked, teamId = t.id;
+    setting.saving = true; setting.problem = "";
+    ev.target.disabled = true;
+    try {
+      const me = await api.setSignoff(teamId, want);
+      const now = ((me.teams || []).find((x) => x.id === teamId) || {}).requireSignoff;
+      if (typeof now !== "boolean") throw Object.assign(new Error("not saved"), { kind: "refused", message: "" });
+      keepSignoff(teamId, now);
+      const said = now ? "Sign-off is now required before a report is sent." : "Sign-off is no longer required before a report is sent.";
+      notice(said); announce(said);
+    } catch (e) {
+      setting.saving = false;
+      if (e && e.kind === "signedout") return route.problem(e);
+      // Not saved: the switch goes back to what the company's setting really is, and the page says so.
+      setting.problem = e && e.kind === "forbidden" ? `${e.message} The setting was not changed.`
+        : e && e.kind === "offline" ? "Couldn't save that. Check your internet connection and try again. The setting was not changed."
+        : "Couldn't save that. Try again in a minute. The setting was not changed.";
+      announce(setting.problem);
+      if (e && e.kind === "forbidden") { try { await refreshPlan(); } catch { /* shown as it was */ } }
+    }
+    setting.saving = false;
+    if (store.teamId === teamId) route.redraw("signoff-switch");
+  } });
+  return add(box, h("label", { class: "switch", for: "signoff-switch" }, words(), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
+    setting.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "signoff-problem" }, icon("warn"), setting.problem));
+}
+// An admin can change the setting on a phone at any time, so opening the Team page asks the service what it is now.
+function freshSetting(route) {
+  if (!route || setting.saving || Date.now() - setting.asked < 15_000) return;
+  setting.asked = Date.now();
+  const teamId = store.teamId, was = JSON.stringify([team()?.requireSignoff]);
+  refreshPlan().then(() => { if (store.teamId === teamId && !setting.saving && was !== JSON.stringify([team()?.requireSignoff])) route.redraw(); }, () => {});
 }
 export const initials = (s) => String(s || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
 

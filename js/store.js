@@ -57,8 +57,23 @@ export function planState(t = team()) {
   if (!t.plan || typeof t.plan !== "object" || !Number.isFinite(until) || until <= 0) return "unknown";
   return Date.now() < until ? "paid" : "free";
 }
-// Asks the service again who is paying (a plan can start or end while this page is open) and keeps the answer.
-// Only the plan and the free report are taken: the company that is showing never changes underneath the page.
+// "Require sign-off before sending" is one setting for the whole company, set by a team admin (on a phone, a tablet or
+// the Team page here). The service says it with each company when it says who is signed in:
+//   requireSignoff: true | false     the setting
+//   (not there)                      an older service that does not have the setting: nothing is required, and the
+//                                    Team page shows no switch, because it could not be saved
+export const knowsSignoff = (t = team()) => !!t && typeof t.requireSignoff === "boolean";
+export const requiresSignoff = (t = team()) => !!t && t.requireSignoff === true;
+// The service's answer to a change of the setting (or its refusal of an unsigned report) is kept straight away.
+export function keepSignoff(teamId, value) {
+  const mine = store.teams.find((x) => x.id === teamId);
+  if (!mine) return;
+  if (typeof value === "boolean") mine.requireSignoff = value; else delete mine.requireSignoff;
+}
+
+// Asks the service again who is paying (a plan can start or end while this page is open) and whether the company
+// requires sign-off (an admin can change that on a phone at any time), and keeps the answers.
+// Only the plan, the free report and that setting are taken: the company that is showing never changes underneath the page.
 export async function refreshPlan() {
   const teamId = store.teamId;
   const me = await api.me();
@@ -66,6 +81,7 @@ export async function refreshPlan() {
   if (!fresh || !mine || teamId !== store.teamId) return "unknown";
   if ("plan" in fresh) mine.plan = fresh.plan; else delete mine.plan;
   mine.freeReport = fresh.freeReport;
+  keepSignoff(teamId, fresh.requireSignoff);
   return planState(mine);
 }
 

@@ -5,7 +5,8 @@ import { API, CONTACT } from "./config.js";
 
 export class Problem extends Error {
   // kind: "signedout" | "offline" | "forbidden" | "missing" | "refused" | "server"
-  constructor(kind, message) { super(message); this.kind = kind; }
+  // code: the service's own name for a refusal the page handles specially ("signoff_required"), or "".
+  constructor(kind, message, code = "") { super(message); this.kind = kind; this.code = code; }
 }
 
 const SENTENCES = {
@@ -36,13 +37,14 @@ async function send(method, path, body, raw, file) {
   }
   if (reply.ok) return raw ? reply : reply.json().catch(() => ({}));
   // The service writes its refusals as plain sentences ("That code isn't right."); those are shown as they are.
-  const said = await reply.json().then((d) => (d && typeof d.error === "string" ? d.error : ""), () => "");
+  const told = await reply.json().catch(() => null);
+  const said = told && typeof told.error === "string" ? told.error : "", code = told && typeof told.code === "string" ? told.code : "";
   const signingIn = path.startsWith("/auth/start") || path.startsWith("/auth/verify");
   if (reply.status === 401 && !signingIn) throw new Problem("signedout", SENTENCES.signedout);
   if (reply.status === 403) throw new Problem("forbidden", said || SENTENCES.forbidden);
   if (reply.status === 404) throw new Problem("missing", SENTENCES.missing);
   if (reply.status >= 500) throw new Problem("server", signingIn && said ? said : SENTENCES.server);
-  throw new Problem("refused", said || SENTENCES.server);
+  throw new Problem("refused", said || SENTENCES.server, code);
 }
 
 export const api = {
@@ -52,6 +54,9 @@ export const api = {
   verify: (email, code) => send("POST", "/auth/verify", { email, code, name: "", web: true }),
   me: () => send("GET", "/me"),
   setName: (name) => send("PATCH", "/me", { name }),
+  // "Require sign-off before sending", for the whole company. Only a team admin may change it; the reply is the same
+  // as `me`. (A service that does not know the setting yet answers with a refusal, so the page offers no switch then.)
+  setSignoff: (team, on) => send("PATCH", `/teams/${team}`, { requireSignoff: !!on }),
   signOut: () => send("POST", "/auth/signout", {}),
   pull: (team, since) => send("GET", `/teams/${team}/pull?since=${since}`),
   // Saves records. Each may carry `base`, the change number last seen for it: the service then refuses that record if

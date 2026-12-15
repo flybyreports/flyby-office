@@ -260,7 +260,7 @@ function draw(quiet = false, focusId = "") {
   if (r.section === "team") {
     leaveOtherEditing(null);
     shell.detail.textContent = "";
-    add(shell.detail, views.teamPage());
+    add(shell.detail, views.teamPage(r));
     document.title = `Team · ${team().name} · Flyby Reports`;
   } else {
     // On a wide screen with nothing chosen, the newest item is shown so the right side is never blank.

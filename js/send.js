@@ -13,12 +13,17 @@
 //   not known              (the service could not be asked) treated as no plan.
 // Closing without sending leaves the report a draft; so does anything that fails on the way.
 //
+// A company can require a sign-off before a report is sent (one setting for the whole company; see store.js). While
+// it is on, a report nobody has signed off is not submitted from here by any route: "Send to client" says why and
+// what to do instead of opening Share report. A signature is collected in the app on a phone or tablet, never here.
+// The preview still works, and so does a download that only saves a copy (a company with a plan or trial).
+//
 // A report that is already Submitted has "Share PDF again" (the phone's words) beside "Open PDF": the same panel, but
 // it works on the PDF that is already stored (report-{id}.pdf) and changes nothing. See "Share PDF again" below.
 
 import { api } from "./api.js";
 import { CONTACT } from "./config.js";
-import { store, report, job, photo, blocksOf, commentsOn, canChange, isSubmitted, isSigned, putRecord, dropRecord, loadShares, shareFor, planState, refreshPlan } from "./store.js";
+import { store, report, job, photo, blocksOf, commentsOn, canChange, isSubmitted, isSigned, putRecord, dropRecord, loadShares, shareFor, planState, refreshPlan, requiresSignoff, keepSignoff } from "./store.js";
 import { h, add, icon, announce } from "./dom.js";
 import { notice } from "./photos.js";
 import { STYLES, coverFor, coverJson, styleFor } from "./pdf/look.js";
@@ -69,6 +74,10 @@ async function checkPlan(p) {
   if (pv === p) p.downloadSends = state !== "paid";
   return state;
 }
+// True when the company requires sign-off and nobody has signed this report off: it cannot be submitted from here.
+const needsSignoff = (id) => { const r = report(id); return !!r && requiresSignoff() && !isSigned(r); };
+const SIGNOFF_NEEDED = "Your company requires a client's or manager's sign-off before a report is sent, and this report isn't signed off yet. A sign-off can't be collected on this page. Get it in the Flyby Reports app on a phone or tablet, then send the report from there or from here.";
+const SIGNOFF_COPY = " You can still download the PDF to look at. That doesn't send it, and the report stays a draft.";
 const megabytes = (n) => (n < 100_000 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1_000_000).toFixed(1)} MB`);
 
 // ---------------------------------------------------------------- Preview
@@ -158,6 +167,8 @@ function drawSide() {
     h("div", { class: "preview-choices" },
       h("h3", { id: "pv-style-h", text: "Style" }), styles,
       h("label", { class: "switch", for: "pv-cover" }, h("span", { class: "switch-words" }, h("span", { class: "switch-name", text: "Cover page" }), h("span", { class: "style-note", text: cover.on ? "On" : "Off" })), box, h("span", { class: "switch-track", "aria-hidden": "true" })),
+      needsSignoff(p.id) && h("p", { class: "note", id: "pv-signoff" }, icon("signed"), "This report needs a sign-off before it can be sent. Sign-offs are collected in the Flyby Reports app on a phone or tablet."),
+      p.said && h("p", { class: "note", role: "status", id: "pv-saved" }, icon("check"), p.said),
       p.missing > 0 && h("p", { class: "note note-warn", id: "pv-missing" }, icon("warn"), `${p.missing === 1 ? "1 photo hasn't" : `${p.missing} photos haven't`} finished uploading from the phone, so ${p.missing === 1 ? "it is" : "they are"} not in this PDF yet.`)),
     h("div", { class: "preview-send" },
       pages && h("p", { class: "muted small", id: "pv-size", text: pages }),
@@ -217,12 +228,13 @@ async function sendTapped() {
 }
 async function beforeShare(p, r) {
   const back = () => document.getElementById("send-to-client")?.focus();
-  // A company can require a sign-off before a report is submitted. Signatures are collected in the phone app.
-  if (p.look && p.look.requireSignoff === true && !isSigned(r)) {
-    await ask({ id: "ask-signoff", name: "signed", title: "Sign-off needed", confirm: "",
-      message: "Reports need a client's or manager's sign-off before they're submitted. This report isn't signed yet. Get the sign-off in the Flyby Reports app on your phone or tablet, then send the report.", cancel: "OK" });
-    return back();
-  }
+  // A company can require a sign-off before a report is sent. The service is asked now, so a setting an admin switched
+  // on or off since this page loaded counts (if it cannot be reached, the last answer stands).
+  p.said = "";
+  try { await checkPlan(p); } catch (e) { if (pv === p) { p.dialog.close(); p.route.problem(e); } return; }
+  if (pv !== p) return;
+  drawSide();
+  if (needsSignoff(p.id)) return signoffNeeded(p);
   const open = openTodos(p.id);
   if (open > 0 && !(await ask({ id: "ask-todos", name: "todo", title: `${open} open to-do${open === 1 ? "" : "s"}`, confirm: "Submit anyway",
     message: `Your team still has ${open === 1 ? "an open to-do" : "open to-dos"} on this report. The client never sees ${open === 1 ? "it" : "them"}, but the work may not be finished.` }))) return back();
@@ -240,6 +252,20 @@ async function beforeShare(p, r) {
   if (pv !== p) return;
   drawSide();
   share();
+}
+
+// The report cannot go out: the company requires a sign-off and it has none. Says why and what to do. With a plan or
+// trial a download only saves a copy, so that is still offered here; with no plan a download would submit, so it is not.
+async function signoffNeeded(p) {
+  const copy = !p.downloadSends;
+  const yes = await ask({ id: "ask-signoff", name: "signed", title: "Sign-off needed", confirm: copy ? "Download PDF" : "", cancel: "OK", message: SIGNOFF_NEEDED + (copy ? SIGNOFF_COPY : "") });
+  if (pv !== p) return;
+  if (yes) {
+    if (!p.built || p.from !== madeFrom(p.id)) await rebuild();      // someone changed the report meanwhile: the copy is the latest
+    if (pv !== p) return;
+    if (p.built) { saveFile(p.built.bytes, p.title); p.said = "PDF downloaded. The report is still a draft."; announce(p.said); drawSide(); }
+  }
+  document.getElementById("send-to-client")?.focus();
 }
 
 // ---------------------------------------------------------------- Share report
@@ -355,13 +381,24 @@ function share() {
       return draw("share-download");
     }
     const signedOut = (e) => { if (e && e.kind === "signedout") { p.sending = false; d.close(); p.dialog.close(); p.route.problem(e); return true; } return false; };
+    // From here on the report is being submitted. The service only checks the sign-off rule for an email, so the page
+    // checks it for every route, asking the service first in case the rule was switched on while this panel was open.
+    const stop = () => { busy(""); d.close(); signoffNeeded(p); };
     busy("Uploading the PDF…");
+    try { await refreshPlan(); } catch (e) { if (signedOut(e)) return; }
+    if (pv !== p) return;
+    if (needsSignoff(p.id)) return stop();
     try { await api.putFile(store.teamId, name, bytes, "application/pdf"); }
     catch (e) { if (signedOut(e)) return; return failed(`The PDF couldn't be uploaded, so nothing was sent and the report is still a draft. ${reason(e)}`); }
     if (how === "email") {
       busy("Sending the email…");
       try { await api.sendReport(store.teamId, p.id, extra.to, extra.note, new Date(Number(r.data.createdAt) || Date.now()).getTimezoneOffset()); }
-      catch (e) { if (signedOut(e)) return; return failed(`The email wasn't sent, and the report is still a draft. ${reason(e)}`); }
+      catch (e) {
+        if (signedOut(e)) return;
+        // The service refused because the company requires sign-off (switched on a moment ago): nothing was sent.
+        if (e && e.code === "signoff_required") { keepSignoff(store.teamId, true); return stop(); }
+        return failed(`The email wasn't sent, and the report is still a draft. ${reason(e)}`);
+      }
     }
     if (how === "link") {
       busy("Making the link…");

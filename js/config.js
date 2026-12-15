@@ -28,4 +28,13 @@ export function devShortcut() {
   return { token, team: p.get("team") || "", view: (p.get("view") || "today").replace(/[^A-Za-z0-9/_-]/g, ""), demo: (p.get("demo") || "").replace(/[^a-z-]/g, "") };
 }
 
+// How the Photo-led report style starts page one. The owner chose "B" on 15 Dec 2026: no photo band (it cropped the
+// photo and said little), a slim line of the company color instead. On localhost only, ?header=today, A or C shows the
+// other versions for comparison; nothing in the app offers them.
+export const photoLedHeader = (() => {
+  if (!isLocal) return "B";
+  const asked = new URLSearchParams(location.search).get("header") || "";
+  return ["today", "A", "B", "C"].includes(asked) ? asked : "B";
+})();
+
 export const CONTACT = "flybyreports@gmail.com";

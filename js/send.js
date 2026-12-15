@@ -1,0 +1,417 @@
+// Finishing a draft report from the office: "Preview and send" shows the PDF the client gets, with the phone's
+// choices (style, cover page), then "Send to client" opens "Share report": Email, Copy link, Download PDF, Print.
+// It follows the phone (ReportEditorView.swift, ReportPreviewView.swift, ShareReportSheet.swift in the iPhone app):
+// the same checks before sending and the same words. Once something has actually gone out (Email, Copy link or
+// Print), the PDF is stored under the phones' file name (report-{id}.pdf) and the report becomes Submitted.
+// Download PDF depends on the company's plan:
+//   with a plan or trial   people download just to look, so it saves a copy to this computer and nothing else
+//                          happens: nothing is stored on the service and the report stays a draft.
+//   with no plan           the company is on its free first report, and on the phones making the PDF spends it. So
+//                          here the download counts as sending, exactly like the other three: the PDF is stored,
+//                          the report becomes Submitted (which is what spends the free report on the service) and
+//                          it locks. The panel says so before anything is pressed.
+//   not known              (the service could not be asked) treated as no plan.
+// Closing without sending leaves the report a draft; so does anything that fails on the way.
+
+import { api } from "./api.js";
+import { CONTACT } from "./config.js";
+import { store, report, job, photo, blocksOf, commentsOn, canChange, isSubmitted, isSigned, putRecord, dropRecord, loadShares, shareFor, planState, refreshPlan } from "./store.js";
+import { h, add, icon, announce } from "./dom.js";
+import { notice } from "./photos.js";
+import { STYLES, coverFor, coverJson, styleFor } from "./pdf/look.js";
+
+let pv = null;      // the one preview that is open, or null
+
+export const canSend = (r) => canChange() && !isSubmitted(r);
+export function sendButton(r, route, onSent) {
+  return h("button", { class: "btn btn-filled", type: "button", id: "preview-send", onclick: () => open(r.id, route, onSent) }, icon("eye"), "Preview and send");
+}
+// Signing out or switching company while the preview is open: it closes and nothing is sent.
+export function drop() { if (pv) { const d = pv.dialog; pv.gone = true; document.querySelectorAll("dialog.ask, dialog.sheet").forEach((x) => x.close()); d.close(); } }
+
+// What the PDF is made from, so the preview can tell when a phone has changed the report underneath it.
+function madeFrom(id) {
+  const r = report(id);
+  if (!r) return "";
+  const j = job(r.data.jobID), d = r.data;
+  return JSON.stringify([d.title, d.jobID, d.coverPhotoID, d.signoffAt, d.signoffName, j ? j.seq : 0,
+    blocksOf(id).map((b) => [b.id, b.seq, b.data.photoID ? (photo(b.data.photoID) || {}).seq || 0 : 0])]);
+}
+// Called when new work has arrived from the service (app.js asks every 20 seconds).
+export function refresh() {
+  const p = pv;
+  if (!p || p.sending || p.done) return;
+  const r = report(p.id);
+  if (!r || isSubmitted(r)) {
+    drop();
+    return notice(r ? "This report was submitted from a phone or tablet, so there is nothing left to send here." : "This report was deleted by someone on your team.");
+  }
+  if (p.built && p.from !== madeFrom(p.id) && !document.querySelector("dialog.ask, dialog.sheet")) {
+    rebuild().then(() => { if (pv === p) announce("The report was changed by someone on your team. The preview shows the latest version."); });
+  }
+}
+
+const openTodos = (id) => blocksOf(id).flatMap((b) => commentsOn(b.id)).filter((c) => c.data.assignee && !c.data.done).length;
+const unreviewed = (id) => blocksOf(id).filter((b) => b.data.aiDrafted).length;
+// True when a download counts as sending: the company has no plan or trial, or that could not be found out.
+// The service is asked each time, so a plan bought or ended while this page was open is seen.
+async function checkPlan(p) {
+  let state = "unknown";
+  try { state = await refreshPlan(); } catch (e) { if (e && e.kind === "signedout") throw e; }
+  if (pv === p) p.downloadSends = state !== "paid";
+  return state;
+}
+const megabytes = (n) => (n < 100_000 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1_000_000).toFixed(1)} MB`);
+
+// ---------------------------------------------------------------- Preview
+async function open(reportId, route, onSent) {
+  if (pv) return;
+  const opener = document.activeElement;
+  const pagesEl = h("div", { class: "preview-pages", id: "preview-pages", tabindex: "0", role: "region", "aria-label": "The report, as your client gets it" });
+  const side = h("div", { class: "preview-side" });
+  const dialog = h("dialog", { class: "preview", "aria-labelledby": "preview-title" },
+    h("header", { class: "preview-top" },
+      h("button", { class: "btn btn-text", type: "button", id: "preview-close", onclick: () => { if (!pv || !pv.sending) dialog.close(); } }, icon("close"), "Close"),
+      h("h2", { id: "preview-title", text: "Preview" })),
+    h("div", { class: "preview-body" }, pagesEl, side));
+  pv = { id: reportId, route, onSent, dialog, pagesEl, side, choice: {}, built: null, missing: 0, look: {}, turn: 0, assets: null, sending: false, markReviewed: false, downloadSends: planState() !== "paid", asking: false };
+  dialog.addEventListener("close", () => {
+    const was = pv; pv = null;
+    dialog.remove();
+    if (was && was.assets) for (const a of was.assets.map.values()) if (a && a.bitmap && a.bitmap.close) a.bitmap.close();
+    const back = document.getElementById("preview-send") || (opener && document.contains(opener) ? opener : document.getElementById("detail"));
+    if (back && back.focus) back.focus();
+  });
+  // Escape closes the preview only when nothing is on its way out.
+  dialog.addEventListener("cancel", (ev) => { if (pv && pv.sending) ev.preventDefault(); });
+  document.body.appendChild(dialog);
+  dialog.showModal();
+  drawSide();
+  const p = pv;
+  checkPlan(p).then(() => { if (pv === p) drawSide(); }, () => {});      // signed out: the PDF's own requests say so
+  await rebuild();
+}
+
+// Makes the PDF again (first time, or after a change of style or cover) and shows its pages.
+async function rebuild() {
+  const p = pv, turn = ++p.turn;
+  p.built = null;
+  status(h("p", { class: "preview-wait", role: "status" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Making the PDF…"));
+  drawSide();
+  try {
+    const { model, make, newAssets } = await import("./pdf/make.js");
+    const { paint } = await import("./pdf/paint.js");
+    if (!p.assets) p.assets = newAssets();
+    const from = madeFrom(p.id);
+    const { m, missing, look } = await model(p.id, p.assets, p.choice);
+    const built = await make(m, p.assets);
+    if (pv !== p || turn !== p.turn) return;
+    p.built = built; p.from = from; p.missing = missing; p.look = look; p.title = m.reportTitle;
+    p.pagesEl.textContent = "";
+    built.pages.forEach((ops, n) => {
+      const canvas = h("canvas", { class: "preview-page", role: "img", "aria-label": `Page ${n + 1} of ${built.pages.length}` });
+      canvas.width = 612; canvas.height = 792;
+      p.pagesEl.appendChild(canvas);
+      const draw = () => paint(canvas, ops, p.assets, Math.min(2.5, Math.max(1.5, window.devicePixelRatio || 1) * 1.25));
+      if (n < 2 || !("IntersectionObserver" in window)) draw();
+      else { const io = new IntersectionObserver((seen) => { if (seen.some((e) => e.isIntersecting)) { io.disconnect(); draw(); } }, { root: p.pagesEl, rootMargin: "800px" }); io.observe(canvas); }
+    });
+    p.pagesEl.scrollTop = 0;
+    announce(`Preview ready. ${built.pages.length} ${built.pages.length === 1 ? "page" : "pages"}.`);
+  } catch (e) {
+    if (pv !== p || turn !== p.turn) return;
+    if (e && e.kind === "signedout") { p.dialog.close(); return p.route.problem(e); }
+    status(h("div", { class: "preview-wait", role: "alert" },
+      h("p", {}, h("strong", { text: "Couldn't create the PDF. " }), e && e.kind === "offline" ? "Check your internet connection and try again." : `Try again. If it keeps happening, email ${CONTACT}.`),
+      h("button", { class: "btn btn-outline", type: "button", id: "preview-retry", onclick: rebuild }, "Try again")));
+  }
+  drawSide();
+}
+function status(el) { pv.pagesEl.textContent = ""; pv.pagesEl.appendChild(el); }
+
+// The choices beside the pages: style, cover page, and the one filled button.
+function drawSide() {
+  const p = pv, r = report(p.id);
+  if (!r) return;
+  const keep = document.activeElement && p.side.contains(document.activeElement) ? document.activeElement.id : "";
+  const own = { style: p.choice.style !== undefined ? p.choice.style : r.data.style, cover: p.choice.cover !== undefined ? p.choice.cover : r.data.cover };
+  const style = styleFor(own, p.look), cover = coverFor(own, p.look);
+  p.side.textContent = "";
+  const styles = h("div", { class: "style-list", role: "group", "aria-labelledby": "pv-style-h" });
+  for (const s of STYLES) {
+    styles.appendChild(h("button", { class: "style-choice" + (s.key === style ? " is-on" : ""), type: "button", id: `pv-style-${s.key}`, "aria-pressed": String(s.key === style),
+      onclick: () => { if (s.key === style) return; p.choice.style = s.key; saveLook(); rebuild().then(() => document.getElementById(`pv-style-${s.key}`)?.focus()); } },
+      h("span", { class: "style-name" }, s.key === style && icon("check"), s.label), h("span", { class: "style-note", text: s.note })));
+  }
+  const box = h("input", { type: "checkbox", role: "switch", id: "pv-cover", checked: cover.on,
+    onchange: (ev) => { p.choice.cover = coverJson({ ...cover, on: ev.target.checked }); saveLook(); rebuild().then(() => document.getElementById("pv-cover")?.focus()); } });
+  const pages = p.built ? `${p.built.pages.length} ${p.built.pages.length === 1 ? "page" : "pages"} · ${megabytes(p.built.bytes.length)}` : "";
+  add(p.side,
+    h("div", { class: "preview-choices" },
+      h("h3", { id: "pv-style-h", text: "Style" }), styles,
+      h("label", { class: "switch", for: "pv-cover" }, h("span", { class: "switch-words" }, h("span", { class: "switch-name", text: "Cover page" }), h("span", { class: "style-note", text: cover.on ? "On" : "Off" })), box, h("span", { class: "switch-track", "aria-hidden": "true" })),
+      p.missing > 0 && h("p", { class: "note note-warn", id: "pv-missing" }, icon("warn"), `${p.missing === 1 ? "1 photo hasn't" : `${p.missing} photos haven't`} finished uploading from the phone, so ${p.missing === 1 ? "it is" : "they are"} not in this PDF yet.`)),
+    h("div", { class: "preview-send" },
+      pages && h("p", { class: "muted small", id: "pv-size", text: pages }),
+      h("button", { class: "btn btn-filled btn-wide", type: "button", id: "send-to-client", disabled: !p.built, onclick: sendTapped }, icon("send"), "Send to client"),
+      // Said here, at the moment it matters (the phone's own sentence; with no plan a download counts too).
+      h("p", { class: "muted small", id: "pv-marks", text: p.downloadSends ? "Sending or downloading marks the report as submitted." : "Sending marks the report as submitted." })));
+  if (keep) document.getElementById(keep)?.focus();
+}
+
+// The look chosen here is kept on the report, as on the phone, so the phones print it the same way. Quiet: if this
+// save does not get through, the choice still goes with the report when it is submitted.
+async function saveLook() {
+  const p = pv;
+  try { await saveReport(p, (data) => ({ ...data, ...p.choice, updatedAt: Date.now() })); } catch { /* sent again with the submit */ }
+}
+// Saves a change to the report record on top of whatever is newest, so a change made on a phone meanwhile is kept.
+// Returns the saved data, or null when the report turned out to be submitted already.
+async function saveReport(p, change, extra = () => []) {
+  for (let turn = 0; turn < 4; turn++) {
+    const r = report(p.id);
+    if (!r) throw Object.assign(new Error("This report was deleted by someone on your team."), { kind: "missing" });
+    if (isSubmitted(r)) return null;
+    const data = change(r.data);
+    const records = [{ kind: "report", id: r.id, data, base: r.seq || 0 }, ...extra()];
+    const got = await api.push(store.teamId, records);
+    const mine = { updatedAt: Date.now(), updatedBy: store.user ? store.user.id : "", deleted: false };
+    for (const s of got.saved || []) { const rec = records.find((x) => x.kind === s.kind && x.id === s.id); if (rec) putRecord({ kind: rec.kind, id: rec.id, data: rec.data, seq: s.seq, ...mine }); }
+    for (const c of got.conflicts || []) { if (c.deleted) dropRecord(c.kind, c.id); else putRecord(c); }
+    if (!(got.conflicts || []).length) return data;
+  }
+  throw new Error("busy");
+}
+
+// ---------------------------------------------------------------- Before sending: the phone's checks
+// A small question on top of the preview. Resolves true when the filled button is chosen.
+function ask({ name, title, message, confirm, cancel = "Cancel", id }) {
+  return new Promise((done) => {
+    let answer = false;
+    const d = h("dialog", { class: "ask", id, "aria-labelledby": id + "-t", "aria-describedby": id + "-m" },
+      h("span", { class: "ask-icon", "aria-hidden": "true" }, icon(name)),
+      h("h2", { id: id + "-t", text: title }), h("p", { id: id + "-m", text: message }),
+      h("div", { class: "actions" },
+        confirm && h("button", { class: "btn btn-filled", type: "button", id: id + "-yes", onclick: () => { answer = true; d.close(); } }, confirm),
+        h("button", { class: "btn btn-outline", type: "button", id: id + "-no", onclick: () => d.close() }, cancel)));
+    d.addEventListener("close", () => { d.remove(); done(answer); });
+    document.body.appendChild(d);
+    d.showModal();
+    (document.getElementById(id + "-no") || d).focus();
+  });
+}
+
+async function sendTapped() {
+  const p = pv, r = report(p.id);
+  if (!r || !p.built || p.asking) return;
+  p.asking = true;
+  try { await beforeShare(p, r); } finally { p.asking = false; }
+}
+async function beforeShare(p, r) {
+  const back = () => document.getElementById("send-to-client")?.focus();
+  // A company can require a sign-off before a report is submitted. Signatures are collected in the phone app.
+  if (p.look && p.look.requireSignoff === true && !isSigned(r)) {
+    await ask({ id: "ask-signoff", name: "signed", title: "Sign-off needed", confirm: "",
+      message: "Reports need a client's or manager's sign-off before they're submitted. This report isn't signed yet. Get the sign-off in the Flyby Reports app on your phone or tablet, then send the report.", cancel: "OK" });
+    return back();
+  }
+  const open = openTodos(p.id);
+  if (open > 0 && !(await ask({ id: "ask-todos", name: "todo", title: `${open} open to-do${open === 1 ? "" : "s"}`, confirm: "Submit anyway",
+    message: `Your team still has ${open === 1 ? "an open to-do" : "open to-dos"} on this report. The client never sees ${open === 1 ? "it" : "them"}, but the work may not be finished.` }))) return back();
+  if (pv !== p) return;
+  const n = unreviewed(p.id);
+  p.markReviewed = false;
+  if (n > 0) {
+    if (!(await ask({ id: "ask-review", name: "sparkle", title: `${n} drafted section${n === 1 ? "" : "s"} not reviewed`, confirm: "Mark reviewed & submit",
+      message: `You're sending this report, so give ${n === 1 ? "it" : "them"} a quick read. Sections drafted from a recording can get details wrong.` }))) return back();
+    if (pv !== p) return;
+    p.markReviewed = true;      // sections only count as reviewed once the report has actually gone out
+  }
+  // What Download PDF does depends on the company's plan, so the plan is asked for now and the panel says what is true.
+  try { await checkPlan(p); } catch (e) { if (pv === p) { p.dialog.close(); p.route.problem(e); } return; }
+  if (pv !== p) return;
+  drawSide();
+  share();
+}
+
+// ---------------------------------------------------------------- Share report
+function share() {
+  const p = pv, r = report(p.id), j = job(r.data.jobID);
+  const counts = p.downloadSends;      // fixed while the panel is open, so what it says is what it does
+  let view = "menu", note = "", to = "", problem = null, linkUrl = "", working = "", retry = null, saved = "";
+  const body = h("div", { class: "sheet-body" });
+  const d = h("dialog", { class: "sheet", id: "share-report", "aria-labelledby": "share-title" },
+    h("header", { class: "sheet-top" }, h("h2", { id: "share-title", text: "Share report" }),
+      h("button", { class: "icon-btn", type: "button", id: "share-close", "aria-label": "Close", title: "Close", onclick: () => { if (!p.sending) d.close(); } }, icon("close"))),
+    body);
+  d.addEventListener("cancel", (ev) => { if (p.sending) ev.preventDefault(); });
+  d.addEventListener("close", () => {
+    d.remove();
+    if (pv !== p) return;
+    if (p.done) return p.dialog.close();          // already sent (the link was showing): the preview goes too
+    p.markReviewed = false;
+    document.getElementById("send-to-client")?.focus();
+  });
+  const row = (id, name, title, detail, action, disabled) => h("button", { class: "share-row", type: "button", id, disabled, onclick: action },
+    h("span", { class: "share-icon", "aria-hidden": "true" }, icon(name)), h("span", { class: "share-words" }, h("span", { class: "share-title", text: title }), h("span", { class: "share-detail", text: detail })), icon("next", "share-chev"));
+  const trouble = () => problem && h("div", { class: "note note-warn", role: "alert", id: "share-problem" }, icon("warn"), h("span", {}, problem), retry && h("button", { class: "btn btn-outline", type: "button", id: "share-retry", onclick: retry }, "Try again"));
+
+  function draw(focus) {
+    body.textContent = "";
+    if (working) {
+      add(body, h("p", { class: "sheet-wait", role: "status", id: "share-working" }, h("span", { class: "spinner", "aria-hidden": "true" }), working));
+    } else if (view === "menu") {
+      add(body,
+        h("p", { class: "muted small", id: "share-what", text: counts ? "Email, Copy link, Download PDF and Print all mark the report as submitted." : "Email, Copy link and Print mark the report as submitted. Download PDF does not." }),
+        trouble(),
+        saved && h("p", { class: "note", role: "status", id: "share-saved" }, icon("check"), saved),
+        h("div", { class: "share-rows" },
+          row("share-email", "mail", "Email", "Send the PDF by email", () => { view = "email"; problem = null; draw("share-to"); }),
+          row("share-link", "link", "Copy link", j ? "Send the report as a view-only web page" : "This report isn't filed under a job, so it has no link.", () => { view = "link"; problem = null; draw("share-link-yes"); }, !j),
+          row("share-download", "download", "Download PDF", counts ? "Downloading counts as sending this report." : "Saves a copy. The report stays a draft.", () => finish("download")),
+          row("share-print", "print", "Print", "Print or save as PDF", () => finish("print"))));
+    } else if (view === "email") {
+      const field = h("input", { class: "field", id: "share-to", type: "text", inputmode: "email", autocomplete: "email", autocapitalize: "none", spellcheck: "false", value: to, "aria-describedby": "share-to-hint", placeholder: "client@example.com", oninput: (ev) => { to = ev.target.value; } });
+      const words = h("textarea", { class: "field", id: "share-note", rows: "3", maxlength: "1000", "aria-describedby": "share-note-hint", oninput: (ev) => { note = ev.target.value; } });
+      words.value = note;
+      add(body,
+        h("form", { novalidate: true, id: "share-form", onsubmit: (ev) => {
+          ev.preventDefault();
+          const list = [...new Set(to.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+          const bad = list.find((x) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+          problem = !list.length ? "Enter your client's email address." : bad ? `This doesn't look like an email address: ${bad}` : list.length > 3 ? "A report can be emailed to up to 3 addresses at a time." : null;
+          if (problem) return draw("share-to");
+          finish("email", { to: list, note: note.trim() });
+        } },
+          h("div", { class: "search" }, h("label", { for: "share-to", text: "Client's email address" }), field,
+            h("p", { class: "muted small", id: "share-to-hint", text: "Up to 3 addresses, separated by commas." })),
+          h("div", { class: "search" }, h("label", { for: "share-note", text: "Note to your client (optional)" }), words,
+            h("p", { class: "muted small", id: "share-note-hint" }, "The PDF is attached. When your client replies, the reply goes to you at ", h("strong", { text: store.user.email }), ".")),
+          trouble(),
+          h("div", { class: "actions" },
+            h("button", { class: "btn btn-filled", type: "submit", id: "share-send" }, icon("send"), "Send email"),
+            h("button", { class: "btn btn-outline", type: "button", id: "share-back", onclick: () => { view = "menu"; problem = null; draw("share-email"); } }, "Back"))));
+    } else if (view === "link") {
+      // A draft goes out this way too: the phone asks first, because the link is what sends it.
+      add(body,
+        h("p", {}, h("strong", { text: "Send the report and copy its link?" })),
+        h("p", { class: "muted", text: "The report is marked as submitted and its link is copied for you to paste to your client." }),
+        trouble(),
+        h("div", { class: "actions" },
+          h("button", { class: "btn btn-filled", type: "button", id: "share-link-yes", onclick: () => finish("link") }, icon("link"), "Send and copy link"),
+          h("button", { class: "btn btn-outline", type: "button", id: "share-back", onclick: () => { view = "menu"; problem = null; draw("share-link"); } }, "Back")));
+    } else if (view === "copy") {
+      // The browser didn't let the page copy by itself (some need a fresh press): the link is here to copy.
+      const field = h("input", { class: "field", id: "share-url", type: "text", readonly: true, value: linkUrl, onfocus: (ev) => ev.target.select() });
+      add(body,
+        h("p", { class: "status-line" }, h("span", { class: "chip chip-ok" }, icon("check"), "Submitted"), "Copy the link and paste it to your client."),
+        h("div", { class: "search" }, h("label", { for: "share-url", text: "Link to send to your client" }), field),
+        h("div", { class: "actions" },
+          h("button", { class: "btn btn-filled", type: "button", id: "share-copy", onclick: async () => {
+            try { await navigator.clipboard.writeText(linkUrl); } catch { field.focus(); field.select(); try { document.execCommand("copy"); } catch { /* the link is selected; Ctrl+C or Cmd+C copies it */ } }
+            closeAll("Submitted · Link copied");
+          } }, icon("copy"), "Copy link"),
+          h("button", { class: "btn btn-outline", type: "button", id: "share-done", onclick: () => closeAll("") }, "Done")));
+    }
+    if (focus) document.getElementById(focus)?.focus();
+  }
+  const busy = (text) => { working = text; p.sending = !!text; draw(); if (text) announce(text); };
+  const failed = (text, again = null) => { problem = text; retry = again; busy(""); announce(text); draw(again ? "share-retry" : view === "email" ? "share-to" : view === "link" ? "share-link-yes" : "share-problem"); };
+  const reason = (e) => (e && (e.kind === "offline" || e.kind === "server") ? "Check your connection and try again." : e && e.message && e.kind ? e.message : "Try again.");
+  function closeAll(said) {
+    p.done = true; p.sending = false;
+    d.close(); p.dialog.close();
+    if (p.onSent) p.onSent();
+    p.route.redraw("lock-note");
+    document.getElementById("detail")?.focus({ preventScroll: true });
+    if (said) { notice(said); announce(said + ". The report is now locked."); }
+  }
+
+  // Something is going out. Order matters: nothing is marked Submitted until the PDF is stored and (for email) sent.
+  async function finish(how, extra = {}) {
+    problem = null; retry = null; saved = "";
+    if (!p.built || p.from !== madeFrom(p.id)) {
+      // Someone changed the report since the preview was made: the PDF that goes out is made again from the latest.
+      busy("Making the PDF…");
+      await rebuild();
+      if (pv !== p) return;
+      if (!p.built) return failed("Couldn't create the PDF, so nothing was sent and the report is still a draft. Try again.");
+    }
+    const name = `report-${p.id}.pdf`, bytes = p.built.bytes;
+    if (how === "download" && !counts) {
+      // With a plan or trial: a copy for this computer only. Nothing is uploaded, nothing is marked, and the panel
+      // stays open so the report can still be sent from here. (With no plan it goes on below, like Print.)
+      saveFile(bytes, p.title);
+      saved = "PDF downloaded. The report is still a draft.";
+      busy(""); announce(saved);
+      return draw("share-download");
+    }
+    const signedOut = (e) => { if (e && e.kind === "signedout") { p.sending = false; d.close(); p.dialog.close(); p.route.problem(e); return true; } return false; };
+    busy("Uploading the PDF…");
+    try { await api.putFile(store.teamId, name, bytes, "application/pdf"); }
+    catch (e) { if (signedOut(e)) return; return failed(`The PDF couldn't be uploaded, so nothing was sent and the report is still a draft. ${reason(e)}`); }
+    if (how === "email") {
+      busy("Sending the email…");
+      try { await api.sendReport(store.teamId, p.id, extra.to, extra.note, new Date(Number(r.data.createdAt) || Date.now()).getTimezoneOffset()); }
+      catch (e) { if (signedOut(e)) return; return failed(`The email wasn't sent, and the report is still a draft. ${reason(e)}`); }
+    }
+    if (how === "link") {
+      busy("Making the link…");
+      try {
+        const got = shareFor(j.id) || (await api.createShare(store.teamId, j.id));
+        linkUrl = got.url;
+        loadShares().catch(() => {});
+      } catch (e) { if (signedOut(e)) return; return failed(e && e.kind === "forbidden" ? e.message : "Couldn't make the link. Check your connection and try again. The report is still a draft."); }
+    }
+    const submit = async () => {
+      problem = null; retry = null;
+      busy("Marking the report as submitted…");
+      try {
+        const now = Date.now();
+        // The fields the phone sets when a report goes out: status, the time, and "last changed".
+        await saveReport(p, (data) => ({ ...data, ...p.choice, status: "submitted", submittedAt: now, updatedAt: now }),
+          () => (p.markReviewed ? blocksOf(p.id).filter((b) => b.data.aiDrafted).map((b) => ({ kind: "block", id: b.id, data: { ...b.data, aiDrafted: false }, base: b.seq || 0 })) : []));
+      } catch (e) {
+        if (signedOut(e)) return false;
+        failed(how === "email" ? `The email was sent, but the report couldn't be marked Submitted. ${reason(e)}` : `The report couldn't be marked Submitted, so it is still a draft. ${reason(e)}`,
+          how === "email" ? async () => { if (await submit()) after(); } : null);
+        return false;
+      }
+      return true;
+    };
+    const after = async () => {
+      if (how === "email") return closeAll(`Submitted · Email sent to ${extra.to.length === 1 ? extra.to[0] : `${extra.to.length} addresses`}`);
+      if (how === "download") { saveFile(bytes, p.title); return closeAll("Submitted · PDF downloaded"); }
+      if (how === "print") { printFile(bytes); return closeAll("Submitted · PDF sent to print. If no print window opens, choose Open PDF and print from there."); }
+      try { await navigator.clipboard.writeText(linkUrl); closeAll("Submitted · Link copied"); }
+      catch { p.done = true; view = "copy"; busy(""); draw("share-copy"); p.onSent && p.onSent(); p.route.redraw(); }
+    };
+    if (await submit()) after();
+  }
+
+  document.body.appendChild(d);
+  d.showModal();
+  draw("share-email");
+}
+
+// ---------------------------------------------------------------- The PDF leaves the page
+function saveFile(bytes, title) {
+  import("./pdf/make.js").then(({ fileName }) => {
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    const a = h("a", { href: url, download: fileName(title) });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  });
+}
+// The browser's own print of the PDF, from a frame nobody sees.
+function printFile(bytes) {
+  document.getElementById("print-frame")?.remove();
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  const frame = h("iframe", { id: "print-frame", class: "print-frame", title: "Report PDF, for printing", "aria-hidden": "true", tabindex: "-1" });
+  frame.addEventListener("load", () => setTimeout(() => {
+    try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch { window.open(url, "_blank"); }
+  }, 400));
+  frame.src = url;
+  document.body.appendChild(frame);
+  setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 600_000);
+}

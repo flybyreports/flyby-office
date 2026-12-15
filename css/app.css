@@ -304,6 +304,9 @@ strong { font-weight: 500; }
 .switch input:checked + .switch-track { background: var(--primary); border-color: var(--primary); }
 .switch input:checked + .switch-track::after { left: 22px; top: 2px; width: 24px; height: 24px; background: #fff; }
 .switch input:focus-visible + .switch-track { outline: 3px solid var(--strong); outline-offset: 2px; }
+.switch input:disabled + .switch-track { opacity: .5; }
+.switch-fixed { cursor: default; }
+.team-note { margin: 16px 0 0; }
 .ask, .sheet { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 24px; border: 1px solid var(--outline); border-radius: 24px; background: var(--surface); color: var(--text); box-shadow: 0 8px 32px rgba(29, 27, 32, .28); overflow-y: auto; }
 .ask::backdrop, .sheet::backdrop { background: rgba(29, 27, 32, .5); }
 .ask[open] { display: grid; gap: 12px; }

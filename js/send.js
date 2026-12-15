@@ -277,7 +277,7 @@ function share() {
           row("share-email", "mail", "Email", "Send the PDF by email", () => { view = "email"; problem = null; draw("share-to"); }),
           row("share-link", "link", "Copy link", j ? "Send the report as a view-only web page" : "This report isn't filed under a job, so it has no link.", () => { view = "link"; problem = null; draw("share-link-yes"); }, !j),
           row("share-download", "download", "Download PDF", counts ? "Downloading counts as sending this report." : "Saves a copy. The report stays a draft.", () => finish("download")),
-          row("share-print", "print", "Print", "Print or save as PDF", () => finish("print"))));
+          row("share-print", "print", "Print", "Opens the PDF in a new tab to print", async () => { const extra = { tab: printTab() }; await finish("print", extra); if (!extra.shown) shut(extra.tab); })));
     } else if (view === "email") {
       const field = h("input", { class: "field", id: "share-to", type: "text", inputmode: "email", autocomplete: "email", autocapitalize: "none", spellcheck: "false", value: to, "aria-describedby": "share-to-hint", placeholder: "client@example.com", oninput: (ev) => { to = ev.target.value; } });
       const words = h("textarea", { class: "field", id: "share-note", rows: "3", maxlength: "1000", "aria-describedby": "share-note-hint", oninput: (ev) => { note = ev.target.value; } });
@@ -390,7 +390,7 @@ function share() {
     const after = async () => {
       if (how === "email") return closeAll(`Submitted · Email sent to ${extra.to.length === 1 ? extra.to[0] : `${extra.to.length} addresses`}`);
       if (how === "download") { saveFile(bytes, p.title); return closeAll("Submitted · PDF downloaded"); }
-      if (how === "print") { printFile(bytes); return closeAll("Submitted · PDF sent to print. If no print window opens, choose Open PDF and print from there."); }
+      if (how === "print") { extra.shown = printFile(bytes, extra.tab); return closeAll("Submitted · " + (extra.shown ? PRINT_OPENED : PRINT_BLOCKED)); }
       try { await navigator.clipboard.writeText(linkUrl); closeAll("Submitted · Link copied"); }
       catch { p.done = true; view = "copy"; busy(""); draw("share-copy"); p.onSent && p.onSent(); p.route.redraw(); }
     };
@@ -456,7 +456,7 @@ function shareAgain(reportId, route) {
           full && row("share-email", "mail", "Email", "Send the PDF by email", () => { view = "email"; problem = null; saved = ""; draw("share-to"); }),
           full && row("share-link", "link", "Copy link", j ? "Send the report as a view-only web page" : "This report isn't filed under a job, so it has no link.", copyLink, !j),
           row("share-download", "download", "Download PDF", "Saves a copy to this computer", () => { problem = null; saveFile(bytes, r.data.title); saved = "PDF downloaded."; announce(saved); draw("share-download"); }),
-          row("share-print", "print", "Print", "Print or save as PDF", () => { printFile(bytes); done("PDF sent to print. If no print window opens, choose Open PDF and print from there."); })),
+          row("share-print", "print", "Print", "Opens the PDF in a new tab to print", () => done(printFile(bytes, printTab()) ? PRINT_OPENED : PRINT_BLOCKED))),
         !full && h("p", { class: "note", id: "share-viewer" }, icon("lock"), "Your role is Viewer, so you can download or print this report. To email it or send its link, ask a team admin or editor."));
     } else if (view === "email") {
       const field = h("input", { class: "field", id: "share-to", type: "text", inputmode: "email", autocomplete: "email", autocapitalize: "none", spellcheck: "false", value: to, "aria-describedby": "share-to-hint", placeholder: "client@example.com", oninput: (ev) => { to = ev.target.value; } });
@@ -575,15 +575,29 @@ function saveFile(bytes, title) {
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   });
 }
-// The browser's own print of the PDF, from a frame nobody sees.
-function printFile(bytes) {
-  document.getElementById("print-frame")?.remove();
+// Print shows the PDF itself in a new tab, where the browser prints it at full size. (Printing it from a hidden frame
+// made browsers treat it as a web page: shrunk inside margins, with the web address and date along the bottom.)
+// The tab is opened at the click, before any upload, so the browser does not block it.
+function printTab() {
+  let tab = null;
+  try { tab = window.open("", "_blank"); } catch {}
+  if (tab) { try { tab.document.title = "Report PDF"; tab.document.body.textContent = "Getting the report ready…"; } catch {} }
+  return tab;
+}
+function shut(tab) { try { if (tab && !tab.closed) tab.close(); } catch {} }
+const PRINT_OPENED = "The PDF is open in a new tab. Print it from there.";
+const PRINT_BLOCKED = "PDF sent to print. If no print window opens, choose Open PDF and print from there.";
+// True when the PDF is showing in a tab. False when the browser allowed no tab and the hidden frame was used instead.
+function printFile(bytes, tab) {
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  setTimeout(() => URL.revokeObjectURL(url), 600_000);
+  try { if (tab && !tab.closed) { tab.location.replace(url); return true; } } catch {}
+  try { if (window.open(url, "_blank")) return true; } catch {}
+  document.getElementById("print-frame")?.remove();
   const frame = h("iframe", { id: "print-frame", class: "print-frame", title: "Report PDF, for printing", "aria-hidden": "true", tabindex: "-1" });
-  frame.addEventListener("load", () => setTimeout(() => {
-    try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch { window.open(url, "_blank"); }
-  }, 400));
+  frame.addEventListener("load", () => setTimeout(() => { try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch {} }, 400));
   frame.src = url;
   document.body.appendChild(frame);
-  setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 600_000);
+  setTimeout(() => frame.remove(), 600_000);
+  return false;
 }

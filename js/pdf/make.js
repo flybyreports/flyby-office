@@ -3,6 +3,7 @@
 // The PDF library and the font files are this site's own copies (vendor/); they are fetched only when needed.
 
 import { api } from "../api.js";
+import { photoLedHeader } from "../config.js";
 import { store, team, report, job, photo, blocksOf, photosOf } from "../store.js";
 import { layout, PAGE, ASCENT } from "./layout.js";
 import { styleFor, coverFor } from "./look.js";
@@ -169,6 +170,7 @@ export async function model(reportId, assets, choice = {}) {
     job: j ? { name: j.data.name || "", address: j.data.address || "", contactName: j.data.contactName || "" } : null,
     jobPhotos: coverRec ? { [coverRec.id]: info(coverRec) } : {},
     blocks: blocks.map((b) => ({ kind: b.kind, text: b.text, items: b.items, photo: b.rec ? info(b.rec) : null })),
+    photoLedHeader,      // an experiment, "today" unless asked for on localhost (see config.js)
     signoff, logo: logoPic ? { key: "company-logo.png", w: logoPic.w, h: logoPic.h } : null,
   };
   return { m, missing, look };

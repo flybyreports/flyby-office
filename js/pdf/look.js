@@ -5,7 +5,7 @@
 export const STYLES = [
   { key: "classic", label: "Classic band", note: "Color header, photos two across" },
   { key: "sheet", label: "Field sheet", note: "Compact, photos three across" },
-  { key: "photo", label: "Photo-led", note: "Cover photo, each section beside its photos" },
+  { key: "photo", label: "Photo-led", note: "Numbered sections, each beside its photos" },
 ];
 export const isStyle = (s) => STYLES.some((x) => x.key === s);
 

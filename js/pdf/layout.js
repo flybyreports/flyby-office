@@ -335,22 +335,41 @@ export function layout(m, measure) {
     } else if (meta) text(meta, 10.5, { color: DARK, after: 0 });
     y += 14;
   } else {
-    // The report's first photo becomes a wide cover across the top of the page.
-    if (firstPhoto && firstPhoto.photo.key) {
-      const p = firstPhoto.photo;
-      filling({ key: p.key, pixels: 1600, pw: p.w, ph: p.h }, 0, 0, PAGE.w, 190);
-      y = 190 + 18;
+    // An experiment (m.photoLedHeader, see config.js): other ways to start the page. Anything but A, B or C is
+    // "today", the band below, exactly as the phone draws it.
+    const start = ["A", "B", "C"].includes(m.photoLedHeader) ? m.photoLedHeader : "today";
+    const lead = firstPhoto && firstPhoto.photo.key ? firstPhoto.photo : null;
+    let beside = null;
+    if (start === "today") {
+      // The report's first photo becomes a wide cover across the top of the page.
+      if (lead) {
+        filling({ key: lead.key, pixels: 1600, pw: lead.w, ph: lead.h }, 0, 0, PAGE.w, 190);
+        y = 190 + 18;
+      }
+    } else if (start === "B") {
+      fill(0, 0, PAGE.w, 10, band);      // a slim line of the company color, as on the cover page
+    } else if (start === "C" && lead) {
+      // The first photo, whole, to the right of the title: narrower when it is upright. It still appears in its section.
+      const ratio = lead.h / Math.max(lead.w, 1);
+      let w = ratio > 1 ? 170 : 230, h = w * ratio;
+      if (h > 240) { h = 240; w = h / ratio; }
+      beside = { w, h, x: PAGE.w - margin - w, top: y + (logo ? 38 + 12 : 0) };      // under the logo when there is one
+      picture({ key: lead.key, pixels: 1100 }, beside.x, beside.top, w, h);
     }
+    const headW = beside ? contentWidth - beside.w - 20 : contentWidth;
     drawLogo(y, 38, false);
-    text(kindLine, 8, { color: MUTED, after: 3, spaced: true });
-    text(title, 24, { weight: "bold", after: 8, width: contentWidth - logoRoom });
-    const factLine = facts.map((f) => (f[0] === "Prepared by" ? `Prepared by ${f[1]}` : f[1])).join("   ·   ");
+    text(kindLine, 8, { color: MUTED, after: 3, spaced: true, width: headW });
+    text(title, 24, { weight: "bold", after: 8, width: Math.min(headW, contentWidth - logoRoom) });
+    // Beside a photo the column is narrow, so each fact gets a line of its own instead of breaking in the middle of a name.
+    const factLine = facts.map((f) => (f[0] === "Prepared by" ? `Prepared by ${f[1]}` : f[1])).join(beside ? "\n" : "   ·   ");
     const shown = factLine || meta;
     if (shown) {
-      line(y);
-      text(shown, 9.5, { color: MUTED, before: 6, after: 6 });
-      line(y);
+      const rule = beside ? { to: margin + headW } : {};
+      line(y, rule);
+      text(shown, 9.5, { color: MUTED, before: 6, after: 6, width: headW });
+      line(y, rule);
     }
+    if (beside) y = Math.max(y, beside.top + beside.h + 4);
     y += 14;
   }
 

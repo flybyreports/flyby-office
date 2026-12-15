@@ -273,7 +273,8 @@ export function reportPage(route) {
           : d.signoffRequestedAt ? h("span", { class: "chip chip-draft" }, icon("clock"), "Waiting for sign-off") : null)),
     !editing && pdfSlot));
   if (editing) add(box, editor.bar());       // its own row, so it stays in view while a long report scrolls
-  if (submitted) pdfButton(r, pdfSlot);
+  const pdfNote = h("div", { class: "pdf-note" });
+  if (submitted && !editing) pdfButton(r, pdfSlot, pdfNote, route);
   // Editing is for admins and editors, on drafts nobody has signed. The phone's rule, said in one sentence when it applies.
   if (!editing && canChange()) {
     if (!isLocked(r)) {
@@ -289,6 +290,7 @@ export function reportPage(route) {
         : "This report has been signed off and can't be changed here; to change it, remove the sign-off in the Flyby Reports app on your phone or tablet."));
     }
   }
+  if (submitted && !editing) add(box, pdfNote);
   // Finishing is for admins and editors too: any draft, signed off or not, can be previewed as the PDF and sent.
   if (!editing && sending.canSend(r)) add(pdfSlot, sending.sendButton(r, route, () => ui.pdf.set(`report-${r.id}.pdf`, true)));
   if (editing) return add(box, h("div", { class: "report-layout" }, editor.column(), teamOnly(r)));
@@ -372,12 +374,15 @@ export function refreshEditing(route) {
   return true;
 }
 
-// "Open PDF" appears only when the service holds this report's PDF (the apps upload it when a report is submitted).
-function pdfButton(r, slot) {
+// "Open PDF" and "Share PDF again" appear only when the service holds this report's PDF (the apps upload it when a
+// report is submitted). When it holds none, the page says so instead of offering buttons that could only fail.
+function pdfButton(r, slot, noteSlot, route) {
   const name = `report-${r.id}.pdf`;
   const draw = () => {
-    slot.textContent = "";
-    if (ui.pdf.get(name) !== true) return;
+    slot.textContent = ""; noteSlot.textContent = "";
+    const stored = ui.pdf.get(name);
+    if (stored === false) add(noteSlot, h("p", { class: "note lock-note", id: "no-pdf-note" }, icon("pdf"), sending.noPdfText));
+    if (stored !== true) return;
     add(slot, h("button", { class: "btn btn-filled", type: "button", id: "open-pdf", onclick: async (ev) => {
       const b = ev.currentTarget;
       const tab = window.open("", "_blank");      // opened right away so the browser doesn't block it
@@ -389,9 +394,13 @@ function pdfButton(r, slot) {
       } catch (e) { if (tab) tab.close(); notice(e.message); }
       b.disabled = false;
     } }, icon("pdf"), "Open PDF"));
+    // The phone's "Share PDF again": email, link, download or print the stored PDF without changing the report.
+    add(slot, sending.shareAgainButton(r, route));
   };
-  if (ui.pdf.has(name)) return draw();
-  api.hasFile(store.teamId, name).then((yes) => { if (yes) ui.pdf.set(name, true); draw(); }, () => {});
+  if (ui.pdf.has(name)) draw();
+  if (ui.pdf.get(name) === true) return;
+  // Not known yet, or not there when last asked (a phone may have uploaded it since): ask, and show what is true now.
+  api.hasFile(store.teamId, name).then((yes) => { if (ui.pdf.get(name) !== yes) { ui.pdf.set(name, yes); draw(); } }, () => {});
 }
 
 function backLink(route) {

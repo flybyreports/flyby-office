@@ -12,6 +12,9 @@
 //                          it locks. The panel says so before anything is pressed.
 //   not known              (the service could not be asked) treated as no plan.
 // Closing without sending leaves the report a draft; so does anything that fails on the way.
+//
+// A report that is already Submitted has "Share PDF again" (the phone's words) beside "Open PDF": the same panel, but
+// it works on the PDF that is already stored (report-{id}.pdf) and changes nothing. See "Share PDF again" below.
 
 import { api } from "./api.js";
 import { CONTACT } from "./config.js";
@@ -27,7 +30,7 @@ export function sendButton(r, route, onSent) {
   return h("button", { class: "btn btn-filled", type: "button", id: "preview-send", onclick: () => open(r.id, route, onSent) }, icon("eye"), "Preview and send");
 }
 // Signing out or switching company while the preview is open: it closes and nothing is sent.
-export function drop() { if (pv) { const d = pv.dialog; pv.gone = true; document.querySelectorAll("dialog.ask, dialog.sheet").forEach((x) => x.close()); d.close(); } }
+export function drop() { if (again) again.close(); if (pv) { const d = pv.dialog; pv.gone = true; document.querySelectorAll("dialog.ask, dialog.sheet").forEach((x) => x.close()); d.close(); } }
 
 // What the PDF is made from, so the preview can tell when a phone has changed the report underneath it.
 function madeFrom(id) {
@@ -39,6 +42,11 @@ function madeFrom(id) {
 }
 // Called when new work has arrived from the service (app.js asks every 20 seconds).
 export function refresh() {
+  if (again && !again.sending) {
+    // Sharing again is only for a submitted report. If a phone reopened it as a draft, or it was deleted, the panel closes.
+    const r = report(again.id);
+    if (!r || !isSubmitted(r)) { again.close(); notice(r ? "This report was reopened as a draft on a phone or tablet, so it has no PDF to share now." : "This report was deleted by someone on your team."); }
+  }
   const p = pv;
   if (!p || p.sending || p.done) return;
   const r = report(p.id);
@@ -392,6 +400,170 @@ function share() {
   document.body.appendChild(d);
   d.showModal();
   draw("share-email");
+}
+
+// ---------------------------------------------------------------- Share PDF again
+// For a report that is already Submitted. The same panel, working on the PDF that is already stored for the report
+// (report-{id}.pdf: the file the client link and the phones use). Nothing is made again, nothing is uploaded and the
+// report is not saved, so its submitted time stays as it was. Email is sent by the service from that stored file.
+// Viewers get Download PDF and Print only: the service lets a viewer read the stored PDF (that is "Open PDF"), but
+// not email a report or create a client link.
+let again = null;      // the one "Share PDF again" panel that is open, or null
+const NO_PDF = "There is no PDF stored for this report, so it can't be opened or shared from here. The phone or tablet that submitted it hasn't uploaded one. You can still share it from the Flyby Reports app on that phone or tablet.";
+export const noPdfText = NO_PDF;
+export function shareAgainButton(r, route) {
+  return h("button", { class: "btn btn-outline", type: "button", id: "share-again", onclick: () => shareAgain(r.id, route) }, icon("send"), "Share PDF again");
+}
+
+function shareAgain(reportId, route) {
+  const r = report(reportId);
+  if (again || pv || !r || !isSubmitted(r)) return;
+  const full = canChange(), j = job(r.data.jobID), name = `report-${reportId}.pdf`;
+  let view = "menu", bytes = null, note = "", to = "", problem = null, linkUrl = "", working = "", retry = null, saved = "";
+  const body = h("div", { class: "sheet-body" });
+  const d = h("dialog", { class: "sheet", id: "share-report", "aria-labelledby": "share-title" },
+    h("header", { class: "sheet-top" }, h("h2", { id: "share-title", text: "Share report" }),
+      h("button", { class: "icon-btn", type: "button", id: "share-close", "aria-label": "Close", title: "Close", onclick: () => { if (!me.sending) d.close(); } }, icon("close"))),
+    body);
+  const me = again = { id: reportId, sending: false, close: () => { me.sending = false; d.close(); } };
+  d.addEventListener("cancel", (ev) => { if (me.sending) ev.preventDefault(); });
+  d.addEventListener("close", () => {
+    d.remove();
+    if (again === me) again = null;
+    document.getElementById("share-again")?.focus();
+  });
+  const row = (id, iconName, title, detail, action, disabled) => h("button", { class: "share-row", type: "button", id, disabled, onclick: action },
+    h("span", { class: "share-icon", "aria-hidden": "true" }, icon(iconName)), h("span", { class: "share-words" }, h("span", { class: "share-title", text: title }), h("span", { class: "share-detail", text: detail })), icon("next", "share-chev"));
+  const trouble = () => problem && h("div", { class: "note note-warn", role: "alert", id: "share-problem" }, icon("warn"), h("span", {}, problem), retry && h("button", { class: "btn btn-outline", type: "button", id: "share-retry", onclick: retry }, "Try again"));
+  const backTo = (id) => h("button", { class: "btn btn-outline", type: "button", id: "share-back", onclick: () => { view = "menu"; problem = null; retry = null; draw(id); } }, "Back");
+
+  function draw(focus) {
+    body.textContent = "";
+    if (working) {
+      add(body, h("p", { class: "sheet-wait", role: "status", id: "share-working" }, h("span", { class: "spinner", "aria-hidden": "true" }), working));
+    } else if (view === "none") {
+      // No PDF is stored for this report (the page offers no button then; this is for one that went missing meanwhile).
+      add(body, h("p", { id: "share-none", text: NO_PDF }),
+        h("div", { class: "actions" }, h("button", { class: "btn btn-filled", type: "button", id: "share-done", onclick: () => d.close() }, "Close")));
+    } else if (view === "failed") {
+      add(body, trouble(), h("div", { class: "actions" }, h("button", { class: "btn btn-outline", type: "button", id: "share-done", onclick: () => d.close() }, "Close")));
+    } else if (view === "menu") {
+      add(body,
+        h("p", { class: "muted small", id: "share-what", text: "This report is already submitted. Sharing it again changes nothing." }),
+        trouble(),
+        saved && h("p", { class: "note", role: "status", id: "share-saved" }, icon("check"), saved),
+        h("div", { class: "share-rows" },
+          full && row("share-email", "mail", "Email", "Send the PDF by email", () => { view = "email"; problem = null; saved = ""; draw("share-to"); }),
+          full && row("share-link", "link", "Copy link", j ? "Send the report as a view-only web page" : "This report isn't filed under a job, so it has no link.", copyLink, !j),
+          row("share-download", "download", "Download PDF", "Saves a copy to this computer", () => { problem = null; saveFile(bytes, r.data.title); saved = "PDF downloaded."; announce(saved); draw("share-download"); }),
+          row("share-print", "print", "Print", "Print or save as PDF", () => { printFile(bytes); done("PDF sent to print. If no print window opens, choose Open PDF and print from there."); })),
+        !full && h("p", { class: "note", id: "share-viewer" }, icon("lock"), "Your role is Viewer, so you can download or print this report. To email it or send its link, ask a team admin or editor."));
+    } else if (view === "email") {
+      const field = h("input", { class: "field", id: "share-to", type: "text", inputmode: "email", autocomplete: "email", autocapitalize: "none", spellcheck: "false", value: to, "aria-describedby": "share-to-hint", placeholder: "client@example.com", oninput: (ev) => { to = ev.target.value; } });
+      const words = h("textarea", { class: "field", id: "share-note", rows: "3", maxlength: "1000", "aria-describedby": "share-note-hint", oninput: (ev) => { note = ev.target.value; } });
+      words.value = note;
+      add(body,
+        h("form", { novalidate: true, id: "share-form", onsubmit: (ev) => {
+          ev.preventDefault();
+          const list = [...new Set(to.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+          const bad = list.find((x) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+          problem = !list.length ? "Enter your client's email address." : bad ? `This doesn't look like an email address: ${bad}` : list.length > 3 ? "A report can be emailed to up to 3 addresses at a time." : null;
+          if (problem) return draw("share-to");
+          email(list, note.trim());
+        } },
+          h("div", { class: "search" }, h("label", { for: "share-to", text: "Client's email address" }), field,
+            h("p", { class: "muted small", id: "share-to-hint", text: "Up to 3 addresses, separated by commas." })),
+          h("div", { class: "search" }, h("label", { for: "share-note", text: "Note to your client (optional)" }), words,
+            h("p", { class: "muted small", id: "share-note-hint" }, "The PDF is attached. When your client replies, the reply goes to you at ", h("strong", { text: store.user.email }), ".")),
+          trouble(),
+          h("div", { class: "actions" },
+            h("button", { class: "btn btn-filled", type: "submit", id: "share-send" }, icon("send"), "Send email"), backTo("share-email"))));
+    } else if (view === "link") {
+      // The job has no client link yet. Making one is a change to the job (not to the report), so it is asked first.
+      add(body,
+        h("p", {}, h("strong", { text: "Create a client link and copy it?" })),
+        h("p", { class: "muted", text: "This job has no client link yet. A client link is a web page your client opens without an account. It shows this job's submitted reports and their photos." }),
+        trouble(),
+        h("div", { class: "actions" },
+          h("button", { class: "btn btn-filled", type: "button", id: "share-link-yes", onclick: () => makeLink() }, icon("link"), "Create and copy link"), backTo("share-link")));
+    } else if (view === "copy") {
+      // The browser didn't let the page copy by itself (some need a fresh press): the link is here to copy.
+      const field = h("input", { class: "field", id: "share-url", type: "text", readonly: true, value: linkUrl, onfocus: (ev) => ev.target.select() });
+      add(body,
+        h("p", { text: "Copy the link and paste it to your client." }),
+        h("div", { class: "search" }, h("label", { for: "share-url", text: "Link to send to your client" }), field),
+        h("div", { class: "actions" },
+          h("button", { class: "btn btn-filled", type: "button", id: "share-copy", onclick: async () => {
+            try { await navigator.clipboard.writeText(linkUrl); } catch { field.focus(); field.select(); try { document.execCommand("copy"); } catch { /* the link is selected; Ctrl+C or Cmd+C copies it */ } }
+            done(COPIED);
+          } }, icon("copy"), "Copy link"),
+          h("button", { class: "btn btn-outline", type: "button", id: "share-done", onclick: () => d.close() }, "Done")));
+    }
+    if (focus) document.getElementById(focus)?.focus();
+  }
+  const COPIED = "Link copied. Paste it into an email or message to your client.";
+  const busy = (text) => { working = text; me.sending = !!text; draw(); if (text) announce(text); };
+  const failed = (text, focus) => { problem = text; busy(""); announce(text); draw(focus || "share-problem"); };
+  const reason = (e) => (e && (e.kind === "offline" || e.kind === "server") ? "Check your connection and try again." : e && e.message && e.kind ? e.message : "Try again.");
+  const signedOut = (e) => { if (e && e.kind === "signedout") { me.close(); route.problem(e); return true; } return false; };
+  const gone = () => again !== me;
+  function done(said) { me.close(); notice(said); announce(said); }
+
+  // The stored PDF is fetched once, when the panel opens. Download PDF and Print hand the browser exactly these bytes.
+  async function fetchPdf() {
+    problem = null; retry = null; view = "menu";
+    busy("Getting the PDF…");
+    try { bytes = new Uint8Array(await (await api.file(store.teamId, name)).arrayBuffer()); }
+    catch (e) {
+      if (gone() || signedOut(e)) return;
+      if (e && e.kind === "missing") { view = "none"; busy(""); announce(NO_PDF); return draw("share-done"); }
+      view = "failed"; retry = fetchPdf;
+      return failed(`Couldn't get this report's PDF. ${reason(e)}`, "share-retry");
+    }
+    if (gone()) return;
+    busy("");
+    draw(full ? "share-email" : "share-download");
+  }
+  // The service attaches the stored PDF itself; the page sends only the addresses and the note.
+  async function email(list, words) {
+    problem = null;
+    busy("Sending the email…");
+    try { await api.sendReport(store.teamId, reportId, list, words, new Date(Number(r.data.createdAt) || Date.now()).getTimezoneOffset()); }
+    catch (e) { if (gone() || signedOut(e)) return; return failed(`The email wasn't sent. ${reason(e)}`, "share-to"); }
+    if (gone()) return;
+    done(`Email sent to ${list.length === 1 ? list[0] : `${list.length} addresses`}`);
+  }
+  // Copy link: the job's client link as it is. Only when the job has none is one made, after asking.
+  async function copyLink() {
+    problem = null; saved = "";
+    if (store.shares === null) {
+      busy("Getting the link…");
+      try { await loadShares(); } catch (e) { if (gone() || signedOut(e)) return; return failed(`Couldn't get the link. ${reason(e)}`, "share-link"); }
+      if (gone()) return;
+      busy("");
+    }
+    const has = shareFor(j.id);
+    if (!has) { view = "link"; return draw("share-link-yes"); }
+    linkUrl = has.url;
+    copy();
+  }
+  async function makeLink() {
+    problem = null;
+    busy("Making the link…");
+    try { linkUrl = (await api.createShare(store.teamId, j.id)).url; loadShares().catch(() => {}); }
+    catch (e) { if (gone() || signedOut(e)) return; return failed(e && e.kind === "forbidden" ? e.message : "Couldn't make the link. Check your connection and try again.", "share-link-yes"); }
+    if (gone()) return;
+    busy("");
+    copy();
+  }
+  async function copy() {
+    try { await navigator.clipboard.writeText(linkUrl); done(COPIED); }
+    catch { view = "copy"; draw("share-copy"); }
+  }
+
+  document.body.appendChild(d);
+  d.showModal();
+  fetchPdf();
 }
 
 // ---------------------------------------------------------------- The PDF leaves the page

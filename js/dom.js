@@ -97,3 +97,14 @@ export function announce(text) {
 export function statusChip(submitted) {
   return h("span", { class: "chip " + (submitted ? "chip-ok" : "chip-draft") }, icon(submitted ? "check" : "draft"), submitted ? "Submitted" : "Draft");
 }
+
+// Where a client's approval on the report link stands (see store.js), in the same words everywhere.
+export const approvalWords = (a) => (a.state === "waiting" ? "Waiting for the client to approve" : a.state === "earlier" ? "Approved for an earlier version" : `Approved by ${a.name} on ${fullWhen(a.at)}`);
+// One line: the state as a chip, then who and when. Read out, it is the sentence above.
+export function approvalLine(a, id, more = "") {
+  if (a.state === "waiting") return h("p", { class: "status-line approval-line", id }, h("span", { class: "chip chip-draft" }, icon("clock"), "Waiting for the client to approve"), more && ` ${more}`);
+  if (a.state === "earlier") return h("p", { class: "status-line approval-line", id }, h("span", { class: "chip chip-draft" }, icon("signed"), "Approved for an earlier version"), ` ${a.name} approved on ${fullWhen(a.at)}. The report has changed since then.`);
+  return h("p", { class: "status-line approval-line", id }, h("span", { class: "chip chip-ok" }, icon("check"), "Approved"), h("span", { text: ` by ${a.name} on ${fullWhen(a.at)}` }), more && ` ${more}`);
+}
+// The quiet line under "Waiting" after the company asked again: who approved the earlier version, and when.
+export const earlierWords = (e) => `${e.name} approved an earlier version on ${fullWhen(e.at)}.`;

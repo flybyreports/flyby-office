@@ -3,15 +3,16 @@
 
 import { api } from "./api.js";
 import { store, team, canChange, personName, ROLE_NAMES, ROLE_MEANS, job, photo, report, photosOf, reportsOf, blocksOf, commentsOn,
-  allJobs, allReports, recentActivity, isSubmitted, isSigned, isLocked, reportTime, photoTime, loadShares, shareFor, knowsSignoff, requiresSignoff, keepSignoff, refreshPlan } from "./store.js";
+  allJobs, allReports, recentActivity, isSubmitted, isSigned, isLocked, reportTime, photoTime, loadShares, shareFor, knowsSignoff, requiresSignoff, keepSignoff, refreshPlan,
+  shareJob, linkAsksFor, linkApproval, reportApproval, isLinkSignoff, signoffIsOld, canAskAgain, ASK_NAME, ASK_MEANS } from "./store.js";
 import * as editor from "./editor.js";
 import * as sending from "./send.js";
-import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip } from "./dom.js";
+import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip, approvalWords, approvalLine, earlierWords } from "./dom.js";
 import { photoFrame, openPhoto, download, notice, photoAlt } from "./photos.js";
 
 // Things the page remembers while it is open (not saved anywhere).
 export const has = { job: (id) => !!job(id), report: (id) => !!report(id) };
-export const ui = { jobSearch: "", reportFilter: "all", pdf: new Map(), confirmOff: "" };
+export const ui = { jobSearch: "", reportFilter: "all", pdf: new Map(), confirmOff: "", askApproval: "" };      // askApproval: the job whose "Ask the client to approve" is switched on, before its link is created
 
 const empty = (title, text, name = "photo") => h("div", { class: "empty" }, icon(name), h("p", { class: "empty-title", text: title }), h("p", { text }));
 const paneHead = (title, ...more) => h("header", { class: "pane-head" }, h("p", { class: "overline", text: team()?.name || "" }), h("h1", { text: title }), ...more);
@@ -64,7 +65,7 @@ function activityCard(j, events, route) {
     card.appendChild(strip);
   }
   for (const e of others) {
-    const label = e.what === "submitted" ? "Report submitted" : e.what === "signed" ? `Signed off by ${e.rec.data.signoffName || "the client"}` : "Draft report started";
+    const label = e.what === "submitted" ? "Report submitted" : e.what === "signed" ? (isLinkSignoff(e.rec) ? `Approved by ${e.rec.data.signoffName || "the client"} on the report link` : `Signed off by ${e.rec.data.signoffName || "the client"}`) : "Draft report started";
     const on = route.kind === "report" && route.id === e.rec.id;
     card.appendChild(h("a", { class: "activity-line activity-report" + (on ? " is-current" : ""), href: `#/today/report/${e.rec.id}`, id: `today-${e.what}-${e.rec.id}`, "aria-current": on ? "true" : null },
       icon(e.what === "submitted" ? "check" : e.what === "signed" ? "signed" : "draft"),
@@ -235,7 +236,8 @@ export function jobPage(route) {
     for (const r of reports) {
       list.appendChild(h("a", { class: "item", id: `jobreport-${r.id}`, href: `#/${route.section}/report/${r.id}` },
         h("span", { class: "item-row" }, h("span", { class: "item-title", text: reportTitle(r) }), statusChip(isSubmitted(r))),
-        h("span", { class: "item-meta", text: [r.data.reportType, (isSubmitted(r) ? "Submitted " : "Last changed ") + when(reportTime(r))].filter(Boolean).join(" · ") })));
+        h("span", { class: "item-meta", text: [r.data.reportType, (isSubmitted(r) ? "Submitted " : "Last changed ") + when(reportTime(r))].filter(Boolean).join(" · ") }),
+        reportApproval(r) && h("span", { class: "item-meta", id: `jobreport-approval-${r.id}`, text: approvalWords(reportApproval(r)) })));
     }
     reportBox.appendChild(list);
   }
@@ -263,9 +265,18 @@ function clientLink(j, route) {
   const box = h("section", { class: "card client-link", "aria-labelledby": "cl-title" }, h("h2", { id: "cl-title" }, icon("link"), "Client link"));
   const act = async (work, said) => {
     try { await work(); await loadShares(); announce(said); }
-    catch (e) { if (e.kind === "signedout") return route.problem(e); notice(e.kind === "forbidden" ? "Your role on this team doesn't allow changing client links. Ask a team admin or editor." : e.message); }
-    ui.confirmOff = ""; route.redraw();
+    catch (e) {
+      if (e.kind === "signedout") return route.problem(e);
+      notice(e.kind === "forbidden" ? "Your role on this team doesn't allow changing client links. Ask a team admin or editor." : e.message);
+      await loadShares().catch(() => {});      // what the link really is now (a refused change leaves it as it was)
+    }
+    ui.confirmOff = ""; route.redraw(focus);
   };
+  let focus = "";
+  // "Ask the client to approve": off unless switched on. `onchange` gets true or false.
+  const askSwitch = (on, onchange) => h("label", { class: "switch", for: "cl-ask" },
+    h("span", { class: "switch-words" }, h("span", { class: "switch-name", text: ASK_NAME }), h("span", { class: "style-note", id: "cl-ask-means", text: ASK_MEANS })),
+    h("input", { type: "checkbox", role: "switch", id: "cl-ask", checked: on, "aria-describedby": "cl-ask-means", onchange: (ev) => onchange(ev.target.checked, ev.target) }), h("span", { class: "switch-track", "aria-hidden": "true" }));
   if (store.shares === null) return add(box, h("p", { class: "muted", text: "Checking for a client link…" }));
   const s = shareFor(j.id);
   const viewerNote = !canChange() && h("p", { class: "note" }, icon("lock"), "Your role is Viewer, so you can look at client links but not create them or switch them off. Ask a team admin or editor.");
@@ -273,8 +284,13 @@ function clientLink(j, route) {
     return add(box,
       h("p", { class: "status-line" }, h("span", { class: "chip chip-draft", text: "Off" }), "This job has no client link."),
       h("p", { class: "muted", text: "A client link is a web page your client opens without an account. It shows this job's submitted reports and their photos. Drafts stay with your team." }),
+      canChange() && askSwitch(ui.askApproval === j.id, (on) => { ui.askApproval = on ? j.id : ""; }),
       canChange() && h("div", { class: "actions" }, h("button", { class: "btn btn-filled", type: "button", id: "cl-create",
-        onclick: (ev) => { ev.currentTarget.disabled = true; act(() => api.createShare(store.teamId, j.id), "The client link was created."); } }, icon("link"), "Create client link")),
+        onclick: (ev) => {
+          ev.currentTarget.disabled = true;
+          const asking = ui.askApproval === j.id;
+          act(async () => { await shareJob(j.id, asking ? { on: true } : null); ui.askApproval = ""; }, asking ? "The client link was created. It asks the client to approve." : "The client link was created.");
+        } }, icon("link"), "Create client link")),
       viewerNote);
   }
   const opened = s.opened ? `Opened ${count(s.opened, "time")}${s.last_opened_at ? `, last on ${fullWhen(s.last_opened_at)}` : ""}` : "Not opened yet";
@@ -283,6 +299,22 @@ function clientLink(j, route) {
     h("p", { class: "status-line" }, h("span", { class: "chip chip-ok" }, icon("check"), "On"), h("strong", { text: opened }), s.created_at ? ` · Created ${date(s.created_at)}` : ""),
     h("div", { class: "search" }, h("label", { for: "cl-url", text: "Link to send to your client" }), field),
     h("p", { class: "muted small", text: s.all_photos ? "Shows this job's submitted reports and all of the job's photos." : "Shows this job's submitted reports and the photos in them. Drafts stay with your team." }));
+  // Where the client's approval stands, and (until they approve) the choice to ask for it.
+  const ap = linkApproval(s), target = report(linkAsksFor(s));
+  if (ap) {
+    add(box, approvalLine(ap, "cl-approval"),
+      h("p", { class: "muted small", id: "cl-approval-report", text: target
+        ? `${ap.state === "waiting" ? "Report to approve" : "Report"}: ${reportTitle(target)}${ap.state === "waiting" && !isSubmitted(target) ? ". This draft is shown on the link so your client can read it." : ""}`
+        : ap.state === "waiting" ? "This job has no submitted report to approve yet. The link asks once one is submitted." : "That report isn't here anymore." }),
+      // Asked again after the report changed: who approved the earlier version, quietly.
+      ap.state === "waiting" && ap.earlier && h("p", { class: "muted small", id: "cl-approval-earlier", text: earlierWords(ap.earlier) }));
+  }
+  if (canChange() && !s.approval) {
+    add(box, askSwitch(!!s.ask_approval, (on, input) => {
+      input.disabled = true; focus = "cl-ask";
+      act(() => shareJob(j.id, { on }), on ? "The link now asks the client to approve." : "The link no longer asks the client to approve.");
+    }));
+  }
   const actions = h("div", { class: "actions" },
     h("button", { class: "btn btn-filled", type: "button", id: "cl-copy", onclick: async () => {
       try { await navigator.clipboard.writeText(s.url); } catch { field.focus(); field.select(); try { document.execCommand("copy"); } catch { /* the link is selected; Ctrl+C or Cmd+C copies it */ } }
@@ -297,6 +329,8 @@ function clientLink(j, route) {
           h("button", { class: "btn btn-outline", type: "button", id: "cl-off-no", onclick: () => { ui.confirmOff = ""; route.redraw(); } }, "Keep it on"))));
       return box;
     }
+    // Approved, and the report has changed since: the same link can ask the client again.
+    if (ap && ap.state === "earlier" && target && canAskAgain(target)) add(actions, sending.askAgainButton(target, route, "cl-ask-again"));
     add(actions, h("button", { class: "btn btn-outline", type: "button", id: "cl-off", onclick: () => { ui.confirmOff = j.id; route.redraw("cl-off-yes"); } }, "Switch off"));
   }
   return add(box, actions, viewerNote);
@@ -314,6 +348,9 @@ export function reportPage(route) {
   const details = (metaBlock && metaBlock.data.text) || [d.reportType, date(reportTime(r))].filter(Boolean).join(" · ");
   const inReport = blocks.filter((b) => b.data.kind === "photo").map((b) => photo(b.data.photoID)).filter(Boolean);
 
+  // The client's approval on the report link, when one was asked for or given (old: given for an earlier version).
+  const approval = reportApproval(r), old = signoffIsOld(r);
+
   const box = h("div", { class: "page" }, backLink(route));
   const pdfSlot = h("span", { class: "pdf-slot" });
   add(box, h("header", { class: "page-head report-head" },
@@ -321,7 +358,10 @@ export function reportPage(route) {
       h("p", { class: "overline" }, "Report for ", j ? h("a", { href: `#/${route.section}/job/${j.id}`, text: j.data.name || "Untitled job" }) : "a job that was removed"),
       h("h1", { id: "report-h1", text: title }),
       h("p", { class: "chips" }, statusChip(submitted),
-        d.signoffAt ? h("span", { class: "chip chip-ok" }, icon("signed"), "Signed off")
+        approval && approval.state === "waiting" && (old || !d.signoffAt) ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("clock"), "Waiting for the client to approve")
+          : old ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("signed"), "Approved for an earlier version")
+          : d.signoffAt ? h("span", { class: "chip chip-ok" }, icon("signed"), "Signed off")
+          : approval && approval.state === "waiting" ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("clock"), "Waiting for the client to approve")
           : d.signoffRequestedAt ? h("span", { class: "chip chip-draft" }, icon("clock"), "Waiting for sign-off") : null)),
     !editing && pdfSlot));
   if (editing) add(box, editor.bar());       // its own row, so it stays in view while a long report scrolls
@@ -366,7 +406,14 @@ export function reportPage(route) {
         cap && h("figcaption", { text: cap })));
     } else if (b.data.text) add(paper, h("p", { class: "para", text: b.data.text }));
   }
-  if (d.signoffAt) {
+  if (d.signoffAt && d.signoffMethod === "link") {
+    // Approved by the client on the report link: said as what it is. No signature was drawn, so none is shown.
+    add(paper, h("section", { class: "signoff" + (old ? " signoff-old" : ""), "aria-label": "Sign-off" },
+      h("p", { class: "signoff-line" }, icon("signed"), h("strong", { text: `Approved by ${d.signoffName || "the client"} (${d.signoffRole || "Client"}) on the report link` })),
+      h("p", { class: "item-meta", text: fullWhen(Number(d.signoffAt)) + (old ? " · For an earlier version. The report has changed since then." : "") }),
+      old && approval.state === "waiting" && h("p", { class: "item-meta", id: "signoff-waiting", text: "Your client has been asked to approve the report as it is now." }),
+      old && approval.state === "earlier" && canChange() && canAskAgain(r) && h("div", { class: "actions" }, sending.askAgainButton(r, route, "report-ask-again"))));
+  } else if (d.signoffAt) {
     const how = d.signoffMethod === "signature" ? "Signed on the phone or tablet" : "Approved by reply to the report, recorded by the preparer";
     add(paper, h("section", { class: "signoff", "aria-label": "Sign-off" },
       h("p", { class: "signoff-line" }, icon("signed"), h("strong", { text: `Signed off by ${d.signoffName || "the client"}${d.signoffRole ? `, ${d.signoffRole}` : ""}` })),
@@ -398,6 +445,8 @@ function teamOnly(r) {
   const drafted = blocks.filter((b) => b.data.aiDrafted).length;
   fact("To review", !submitted && drafted ? `${count(drafted, "section")} drafted from a recording, not reviewed yet` : "");
   fact("Sign-off", d.signoffAt ? `${d.signoffName || "Client"}, ${fullWhen(Number(d.signoffAt))}` : d.signoffRequestedAt ? `Asked for on ${date(Number(d.signoffRequestedAt))}` : "");
+  const ap = reportApproval(r);
+  fact("Client approval", ap ? approvalWords(ap) + (ap.state === "earlier" ? ". The report has changed since then." : ap.state === "waiting" && ap.earlier ? `. ${earlierWords(ap.earlier)}` : "") : "");
   return h("aside", { class: "team-only", id: "team-only", "aria-labelledby": "to-title" },
     h("h2", { id: "to-title" }, icon("lock"), "Team only"),
     h("p", { class: "muted small", text: "Your client never sees anything in this panel." }),

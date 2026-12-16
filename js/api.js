@@ -5,7 +5,7 @@ import { API, CONTACT } from "./config.js";
 
 export class Problem extends Error {
   // kind: "signedout" | "offline" | "forbidden" | "missing" | "refused" | "server"
-  // code: the service's own name for a refusal the page handles specially ("signoff_required"), or "".
+  // code: the service's own name for a refusal the page handles specially ("signoff_required", "already_approved"), or "".
   constructor(kind, message, code = "") { super(message); this.kind = kind; this.code = code; }
 }
 
@@ -63,7 +63,9 @@ export const api = {
   // someone else changed it meanwhile, and the reply lists it under `conflicts` with their version (see editor.js).
   push: (team, records) => send("POST", `/teams/${team}/push`, { records }),
   shares: (team) => send("GET", `/teams/${team}/shares`),
-  createShare: (team, job) => send("POST", `/teams/${team}/shares`, { job }),
+  // `ask`, when given, says whether the link asks the client to approve: { on, report }. `report` (only with on) names
+  // the report to approve; a draft named this way is shown on the link. Without `ask` the request is what it always was.
+  createShare: (team, job, ask) => send("POST", `/teams/${team}/shares`, ask ? { job, askApproval: !!ask.on, ...(ask.on && ask.report ? { report: ask.report } : {}) } : { job }),
   removeShare: (team, job) => send("DELETE", `/teams/${team}/shares/${encodeURIComponent(job)}`),
   file: async (team, name) => (await send("GET", `/teams/${team}/files/${encodeURIComponent(name)}`, undefined, true)).blob(),
   // The same route the phones upload photos and report PDFs through.

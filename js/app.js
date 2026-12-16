@@ -73,7 +73,7 @@ async function tick() {
   busy = true;
   try {
     let changed = await pull();
-    if (store.shares === null || route().kind === "job") changed = (await loadShares()) || changed;
+    if (store.shares === null || route().kind === "job" || route().kind === "report") changed = (await loadShares()) || changed;
     banner("");
     if (changed) { draw(true); views.refreshSending(); }      // an open preview is made again when the report changed underneath it
   } catch (e) { problem(e); }

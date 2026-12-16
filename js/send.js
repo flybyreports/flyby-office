@@ -17,14 +17,18 @@
 // it is on, a report nobody has signed off is not submitted from here by any route: "Send to client" says why and
 // what to do instead of opening Share report. A signature is collected in the app on a phone or tablet, never here.
 // The preview still works, and so does a download that only saves a copy (a company with a plan or trial).
+// The other way to get a sign-off starts here: the job's client link can ask the client to approve the report (they
+// type their name and press Approve on the link; the service records that as the report's sign-off). The message
+// offers it ("Ask client to approve"), and the two places a link is made from a report have the same choice as a switch.
 //
 // A report that is already Submitted has "Share PDF again" (the phone's words) beside "Open PDF": the same panel, but
 // it works on the PDF that is already stored (report-{id}.pdf) and changes nothing. See "Share PDF again" below.
 
 import { api } from "./api.js";
 import { CONTACT } from "./config.js";
-import { store, report, job, photo, blocksOf, commentsOn, canChange, isSubmitted, isSigned, putRecord, dropRecord, loadShares, shareFor, planState, refreshPlan, requiresSignoff, keepSignoff } from "./store.js";
-import { h, add, icon, announce } from "./dom.js";
+import { store, report, job, photo, blocksOf, commentsOn, canChange, isSubmitted, putRecord, dropRecord, loadShares, shareFor, planState, refreshPlan, requiresSignoff, keepSignoff,
+  shareJob, linkAsksFor, linkApproval, reportApproval, signoffIsOld, signedForSending, canAskAgain, ALREADY_APPROVED, ASK_NAME, ASK_MEANS } from "./store.js";
+import { h, add, icon, announce, approvalLine, earlierWords, fullWhen } from "./dom.js";
 import { notice } from "./photos.js";
 import { STYLES, coverFor, coverJson, styleFor } from "./pdf/look.js";
 
@@ -42,7 +46,7 @@ function madeFrom(id) {
   const r = report(id);
   if (!r) return "";
   const j = job(r.data.jobID), d = r.data;
-  return JSON.stringify([d.title, d.jobID, d.coverPhotoID, d.signoffAt, d.signoffName, j ? j.seq : 0,
+  return JSON.stringify([d.title, d.jobID, d.coverPhotoID, d.signoffAt, d.signoffName, signoffIsOld(r), j ? j.seq : 0,
     blocksOf(id).map((b) => [b.id, b.seq, b.data.photoID ? (photo(b.data.photoID) || {}).seq || 0 : 0])]);
 }
 // Called when new work has arrived from the service (app.js asks every 20 seconds).
@@ -61,7 +65,7 @@ export function refresh() {
   }
   if (p.built && p.from !== madeFrom(p.id) && !document.querySelector("dialog.ask, dialog.sheet")) {
     rebuild().then(() => { if (pv === p) announce("The report was changed by someone on your team. The preview shows the latest version."); });
-  }
+  } else if (p.built && !document.querySelector("dialog.ask, dialog.sheet")) drawSide();      // e.g. the client link now waits for approval
 }
 
 const openTodos = (id) => blocksOf(id).flatMap((b) => commentsOn(b.id)).filter((c) => c.data.assignee && !c.data.done).length;
@@ -75,8 +79,28 @@ async function checkPlan(p) {
   return state;
 }
 // True when the company requires sign-off and nobody has signed this report off: it cannot be submitted from here.
-const needsSignoff = (id) => { const r = report(id); return !!r && requiresSignoff() && !isSigned(r); };
-const SIGNOFF_NEEDED = "Your company requires a client's or manager's sign-off before a report is sent, and this report isn't signed off yet. A sign-off can't be collected on this page. Get it in the Flyby Reports app on a phone or tablet, then send the report from there or from here.";
+// (An approval on the report link for an earlier version of the report does not count: the report has changed since.)
+// Approved on the link for an earlier version, and the client has not been asked again.
+const approvedEarlier = (r) => signoffIsOld(r) && (reportApproval(r) || {}).state === "earlier";
+const needsSignoff = (id) => { const r = report(id); return !!r && requiresSignoff() && !signedForSending(r); };
+// The report is filed under a job, so its client link can ask the client to approve it.
+const SIGNOFF_NEEDED = "Your company requires a client's or manager's sign-off before a report is sent, and this report isn't signed off yet. You can share the report link and ask your client to approve it there, or get a sign-off in the Flyby Reports app on a phone or tablet. Then send the report from here or from the app.";
+// No job, so no link: the app is the only way (the words this message has always had).
+const SIGNOFF_NEEDED_APP = "Your company requires a client's or manager's sign-off before a report is sent, and this report isn't signed off yet. A sign-off can't be collected on this page. Get it in the Flyby Reports app on a phone or tablet, then send the report from there or from here.";
+// Approved on the link, then changed: the same link can ask the client again.
+const SIGNOFF_NEEDED_OLD = "Your company requires a client's or manager's sign-off before a report is sent. This report was approved on the report link, but it has changed since then, so that approval is for an earlier version. You can ask your client to approve it again on the same link, or get a new sign-off in the Flyby Reports app on a phone or tablet.";
+// …and when the link cannot ask again (it is switched off, or the service does not say it can).
+const SIGNOFF_NEEDED_OLD_APP = "Your company requires a client's or manager's sign-off before a report is sent. This report was approved on the report link, but it has changed since then, so that approval is for an earlier version. To send it, get a new sign-off in the Flyby Reports app on a phone or tablet.";
+const SIDE_SIGNOFF = "This report needs a sign-off before it can be sent. Ask your client to approve it on the report link, or collect a sign-off in the Flyby Reports app on a phone or tablet.";
+const SIDE_SIGNOFF_APP = "This report needs a sign-off before it can be sent. Sign-offs are collected in the Flyby Reports app on a phone or tablet.";
+const SIDE_SIGNOFF_OLD = "This report was approved on the report link for an earlier version, and it has changed since then. Ask your client to approve it again on the link, or collect a new sign-off in the Flyby Reports app on a phone or tablet.";
+const SIDE_SIGNOFF_OLD_APP = "This report was approved on the report link for an earlier version, and it has changed since then. It needs a new sign-off before it can be sent.";
+const SIDE_WAITING = "Waiting for the client to approve on the report link. This page updates by itself when they do.";
+const ASK_AGAIN = "Ask the client again";
+// The switch for that choice, where a link is made from a report. Off unless switched on.
+const askSwitch = (on, onchange) => h("label", { class: "switch", for: "share-ask" },
+  h("span", { class: "switch-words" }, h("span", { class: "switch-name", text: ASK_NAME }), h("span", { class: "style-note", id: "share-ask-means", text: ASK_MEANS })),
+  h("input", { type: "checkbox", role: "switch", id: "share-ask", checked: on, "aria-describedby": "share-ask-means", onchange: (ev) => onchange(ev.target.checked) }), h("span", { class: "switch-track", "aria-hidden": "true" }));
 const SIGNOFF_COPY = " You can still download the PDF to look at. That doesn't send it, and the report stays a draft.";
 const megabytes = (n) => (n < 100_000 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1_000_000).toFixed(1)} MB`);
 
@@ -167,7 +191,10 @@ function drawSide() {
     h("div", { class: "preview-choices" },
       h("h3", { id: "pv-style-h", text: "Style" }), styles,
       h("label", { class: "switch", for: "pv-cover" }, h("span", { class: "switch-words" }, h("span", { class: "switch-name", text: "Cover page" }), h("span", { class: "style-note", text: cover.on ? "On" : "Off" })), box, h("span", { class: "switch-track", "aria-hidden": "true" })),
-      needsSignoff(p.id) && h("p", { class: "note", id: "pv-signoff" }, icon("signed"), "This report needs a sign-off before it can be sent. Sign-offs are collected in the Flyby Reports app on a phone or tablet."),
+      needsSignoff(p.id) && h("p", { class: "note", id: "pv-signoff" }, icon("signed"), !approvedEarlier(r) ? (job(r.data.jobID) ? SIDE_SIGNOFF : SIDE_SIGNOFF_APP) : canAskAgain(r) ? SIDE_SIGNOFF_OLD : SIDE_SIGNOFF_OLD_APP),
+      needsSignoff(p.id) && approvedEarlier(r) && canAskAgain(r) && h("div", { class: "actions pv-again" },
+        h("button", { class: "btn btn-outline", type: "button", id: "pv-ask-again", onclick: () => askOnLink(p) }, icon("link"), ASK_AGAIN)),
+      needsSignoff(p.id) && (reportApproval(r) || {}).state === "waiting" && h("p", { class: "note", role: "status", id: "pv-approval" }, icon("clock"), SIDE_WAITING),
       p.said && h("p", { class: "note", role: "status", id: "pv-saved" }, icon("check"), p.said),
       p.missing > 0 && h("p", { class: "note note-warn", id: "pv-missing" }, icon("warn"), `${p.missing === 1 ? "1 photo hasn't" : `${p.missing} photos haven't`} finished uploading from the phone, so ${p.missing === 1 ? "it is" : "they are"} not in this PDF yet.`)),
     h("div", { class: "preview-send" },
@@ -204,7 +231,8 @@ async function saveReport(p, change, extra = () => []) {
 
 // ---------------------------------------------------------------- Before sending: the phone's checks
 // A small question on top of the preview. Resolves true when the filled button is chosen.
-function ask({ name, title, message, confirm, cancel = "Cancel", id }) {
+// `other`, when given, is one more outlined button; choosing it resolves "other".
+function ask({ name, title, message, confirm, other = "", cancel = "Cancel", id }) {
   return new Promise((done) => {
     let answer = false;
     const d = h("dialog", { class: "ask", id, "aria-labelledby": id + "-t", "aria-describedby": id + "-m" },
@@ -212,6 +240,7 @@ function ask({ name, title, message, confirm, cancel = "Cancel", id }) {
       h("h2", { id: id + "-t", text: title }), h("p", { id: id + "-m", text: message }),
       h("div", { class: "actions" },
         confirm && h("button", { class: "btn btn-filled", type: "button", id: id + "-yes", onclick: () => { answer = true; d.close(); } }, confirm),
+        other && h("button", { class: "btn btn-outline", type: "button", id: id + "-other", onclick: () => { answer = "other"; d.close(); } }, other),
         h("button", { class: "btn btn-outline", type: "button", id: id + "-no", onclick: () => d.close() }, cancel)));
     d.addEventListener("close", () => { d.remove(); done(answer); });
     document.body.appendChild(d);
@@ -229,9 +258,11 @@ async function sendTapped() {
 async function beforeShare(p, r) {
   const back = () => document.getElementById("send-to-client")?.focus();
   // A company can require a sign-off before a report is sent. The service is asked now, so a setting an admin switched
-  // on or off since this page loaded counts (if it cannot be reached, the last answer stands).
+  // on or off since this page loaded counts (if it cannot be reached, the last answer stands). The client links are
+  // asked for too: they say whether an approval on the link is still for the report as it is now.
   p.said = "";
   try { await checkPlan(p); } catch (e) { if (pv === p) { p.dialog.close(); p.route.problem(e); } return; }
+  if (requiresSignoff()) { try { await loadShares(); } catch (e) { if (e && e.kind === "signedout") { if (pv === p) { p.dialog.close(); p.route.problem(e); } return; } } }
   if (pv !== p) return;
   drawSide();
   if (needsSignoff(p.id)) return signoffNeeded(p);
@@ -256,10 +287,14 @@ async function beforeShare(p, r) {
 
 // The report cannot go out: the company requires a sign-off and it has none. Says why and what to do. With a plan or
 // trial a download only saves a copy, so that is still offered here; with no plan a download would submit, so it is not.
+// A report filed under a job has one more way: "Ask client to approve" (see askOnLink).
 async function signoffNeeded(p) {
-  const copy = !p.downloadSends;
-  const yes = await ask({ id: "ask-signoff", name: "signed", title: "Sign-off needed", confirm: copy ? "Download PDF" : "", cancel: "OK", message: SIGNOFF_NEEDED + (copy ? SIGNOFF_COPY : "") });
+  const copy = !p.downloadSends, r = report(p.id);
+  const old = !!r && approvedEarlier(r), again = old && canAskAgain(r), viaLink = !!r && !old && !!job(r.data.jobID);
+  const yes = await ask({ id: "ask-signoff", name: "signed", title: "Sign-off needed", confirm: copy ? "Download PDF" : "", other: again ? ASK_AGAIN : viaLink ? "Ask client to approve" : "", cancel: "OK",
+    message: (again ? SIGNOFF_NEEDED_OLD : old ? SIGNOFF_NEEDED_OLD_APP : viaLink ? SIGNOFF_NEEDED : SIGNOFF_NEEDED_APP) + (copy ? SIGNOFF_COPY : "") });
   if (pv !== p) return;
+  if (yes === "other") return askOnLink(p);
   if (yes) {
     if (!p.built || p.from !== madeFrom(p.id)) await rebuild();      // someone changed the report meanwhile: the copy is the latest
     if (pv !== p) return;
@@ -268,11 +303,129 @@ async function signoffNeeded(p) {
   document.getElementById("send-to-client")?.focus();
 }
 
+// "Ask client to approve", from the message above: the job's client link is made (or changed) to ask the client to
+// approve this report, and the link is given to copy. The report stays a draft and nothing is sent; once the client
+// has approved, it can be sent from here. Asked first, because the link then shows this draft to whoever has it.
+function askOnLink(p) {
+  approvalSheet(p.id, { alive: () => pv === p, problem: (e) => { p.dialog.close(); p.route.problem(e); },
+    closed: () => { drawSide(); document.getElementById("send-to-client")?.focus(); } });
+}
+// "Ask the client again", on the job's page and the report's page: for a report that was approved on the link and has
+// changed since. The same sheet; when it closes the page is drawn again, so it shows Waiting.
+export function askAgainButton(r, route, id) {
+  return h("button", { class: "btn btn-outline", type: "button", id, onclick: () => approvalSheet(r.id, { alive: () => true, problem: (e) => route.problem(e), closed: () => route.redraw(id) }) }, icon("link"), ASK_AGAIN);
+}
+// The sheet itself. `ctx`: alive() is false once whatever opened it is gone; problem(e) takes a signed-out;
+// closed() runs when the sheet closes. Three questions, by what the job's link is now:
+//   no approval yet            "Ask your client to approve this report?"   (a link is made, or the link starts asking)
+//   approved, report changed   "Ask your client to approve again?"         (the same link asks again)
+//   approved, nothing changed  it cannot ask; the sheet says so
+function approvalSheet(reportId, ctx) {
+  const r = report(reportId), j = r && job(r.data.jobID);
+  if (!r || !j || document.getElementById("ask-approval")) return;
+  let view = "confirm", problem = "", working = "", got = null, fresh = false, askedAgain = false;
+  const body = h("div", { class: "sheet-body" });
+  const d = h("dialog", { class: "sheet", id: "ask-approval", "aria-labelledby": "approval-title" },
+    h("header", { class: "sheet-top" }, h("h2", { id: "approval-title", text: "Ask client to approve" }),
+      h("button", { class: "icon-btn", type: "button", id: "approval-close", "aria-label": "Close", title: "Close", onclick: () => { if (!working) d.close(); } }, icon("close"))),
+    body);
+  d.addEventListener("cancel", (ev) => { if (working) ev.preventDefault(); });
+  d.addEventListener("close", () => { d.remove(); if (ctx.alive()) ctx.closed(); });
+  const closeButton = (label = "Close") => h("button", { class: "btn btn-outline", type: "button", id: "approval-done", onclick: () => d.close() }, label);
+  const trouble = () => problem && h("div", { class: "note note-warn", role: "alert", id: "approval-problem" }, icon("warn"), h("span", {}, problem));
+  function draw(focus) {
+    body.textContent = "";
+    const has = shareFor(j.id), state = has && linkApproval(has), again = !!has && !!has.approval && canAskAgain(r);
+    if (working) add(body, h("p", { class: "sheet-wait", role: "status", id: "approval-working" }, h("span", { class: "spinner", "aria-hidden": "true" }), working));
+    else if (view === "confirm" && again) {
+      // Approved, and the report has changed since: the same link can ask again.
+      add(body,
+        h("p", {}, h("strong", { text: "Ask your client to approve again?" })),
+        h("p", { class: "muted", id: "approval-means", text: `${state.name} approved an earlier version on ${fullWhen(state.at)}, and the report has changed since then. The same link will ask them to approve the report as it is now. Their earlier approval stays on record.` }),
+        h("p", { class: "muted small", id: "approval-report", text: `Report: ${r.data.title || "Untitled report"}` }),
+        trouble(),
+        h("div", { class: "actions" },
+          h("button", { class: "btn btn-filled", type: "button", id: "approval-yes", onclick: make }, icon("link"), "Ask again"),
+          closeButton("Cancel")));
+    } else if (view === "confirm" && has && has.approval) {
+      // One approval per link while the report is as it was approved. This job's link has one, so it cannot ask.
+      add(body, approvalLine(state, "approval-state"), h("p", { id: "approval-cant", text: ALREADY_APPROVED }), h("div", { class: "actions" }, closeButton()));
+    } else if (view === "confirm") {
+      const draft = !isSubmitted(r);
+      add(body,
+        h("p", {}, h("strong", { text: "Ask your client to approve this report?" })),
+        h("p", { class: "muted", id: "approval-means", text: ASK_MEANS }),
+        h("p", { class: "muted", id: "approval-shows", text: !draft ? (has ? "This job already has a client link. From now on it asks your client to approve this report." : "This creates a client link for the job. It shows the job's submitted reports and asks your client to approve this one.")
+          : has ? "This job already has a client link. From now on it shows this draft too, so your client can read what they approve. The report stays a draft until you send it."
+          : "This creates a client link for the job. It shows this draft, so your client can read what they approve, and the job's submitted reports. The report stays a draft until you send it." }),
+        trouble(),
+        h("div", { class: "actions" },
+          h("button", { class: "btn btn-filled", type: "button", id: "approval-yes", onclick: make }, icon("link"), has ? "Ask on the link" : "Create link"),
+          closeButton("Cancel")));
+    } else {
+      const field = h("input", { class: "field", id: "approval-url", type: "text", readonly: true, value: got.url, onfocus: (ev) => ev.target.select() });
+      const now = linkApproval(got) || { state: "waiting" };
+      add(body,
+        approvalLine(now, "approval-state"),
+        now.earlier && h("p", { class: "muted small", id: "approval-earlier", text: earlierWords(now.earlier) }),
+        h("div", { class: "search" }, h("label", { for: "approval-url", text: "Link to send to your client" }), field),
+        h("p", { class: "muted small", id: "approval-next", text: askedAgain ? "It is the same link as before. Paste it into an email or message to your client, so they know to look again."
+          // (The service emails whoever created the link when the client approves; said only to the person who just did.)
+          : fresh ? "Paste the link into an email or message to your client. We'll email you when they approve. Then send the report from here."
+          : "Paste the link into an email or message to your client. When they have approved, send the report from here." }),
+        h("div", { class: "actions" },
+          h("button", { class: "btn btn-filled", type: "button", id: "approval-copy", onclick: async () => {
+            try { await navigator.clipboard.writeText(got.url); } catch { field.focus(); field.select(); try { document.execCommand("copy"); } catch { /* the link is selected; Ctrl+C or Cmd+C copies it */ } }
+            d.close();
+            notice("Link copied. Paste it into an email or message to your client.");
+          } }, icon("copy"), "Copy link"),
+          closeButton("Done")));
+    }
+    if (focus) document.getElementById(focus)?.focus();
+  }
+  async function make() {
+    const had = shareFor(j.id), again = !!had && !!had.approval && canAskAgain(r);
+    problem = ""; working = again ? "Asking again…" : "Making the link…"; draw(); announce(working);
+    try { got = await shareJob(j.id, { on: true, report: r.id }); await loadShares().catch(() => {}); }
+    catch (e) {
+      working = "";
+      if (!ctx.alive()) return;
+      if (e && e.kind === "signedout") { d.close(); return ctx.problem(e); }
+      await loadShares().catch(() => {});
+      problem = e && e.kind === "forbidden" ? e.message : e && (e.code === "already_approved" || e.code === "no_approval") ? e.message : again ? "Couldn't ask again. Check your connection and try again." : "Couldn't make the link. Check your connection and try again.";
+      announce(problem);
+      return draw(document.getElementById("approval-yes") ? "approval-yes" : "approval-done");
+    }
+    working = "";
+    if (!ctx.alive()) return;
+    fresh = !had; askedAgain = again;
+    // Asked again, yet the link still shows the old approval: the service did not take it (it changed nothing).
+    if (again && got.approval) { problem = "Couldn't ask again. Try again in a minute."; announce(problem); return draw("approval-yes"); }
+    view = "made";
+    announce(again ? "The link asks your client to approve again." : "The link is ready. It asks your client to approve this report.");
+    draw("approval-copy");
+  }
+  document.body.appendChild(d);
+  d.showModal();
+  // The links are asked for first, so the question says what is true (this job's link may have changed a moment ago).
+  // A link that already asks for approval of this report is simply shown again, to copy.
+  const settle = () => {
+    const s = shareFor(j.id);
+    if (view === "confirm" && s && !s.approval && s.ask_approval && linkAsksFor(s) === r.id) { got = s; view = "made"; return draw("approval-copy"); }
+    draw(s && s.approval && !canAskAgain(r) ? "approval-done" : "approval-yes");
+  };
+  settle();
+  loadShares().catch(() => {}).then(() => { if (ctx.alive() && d.open && !working && view === "confirm") settle(); });
+}
+
 // ---------------------------------------------------------------- Share report
 function share() {
   const p = pv, r = report(p.id), j = job(r.data.jobID);
   const counts = p.downloadSends;      // fixed while the panel is open, so what it says is what it does
   let view = "menu", note = "", to = "", problem = null, linkUrl = "", working = "", retry = null, saved = "";
+  // "Ask the client to approve" for the link: off, unless this job's link already asks for approval of this report.
+  const asksThis = () => { const s = shareFor(j.id); return !!s && !s.approval && !!s.ask_approval && linkAsksFor(s) === r.id; };
+  let askOn = !!j && asksThis();
   const body = h("div", { class: "sheet-body" });
   const d = h("dialog", { class: "sheet", id: "share-report", "aria-labelledby": "share-title" },
     h("header", { class: "sheet-top" }, h("h2", { id: "share-title", text: "Share report" }),
@@ -327,9 +480,12 @@ function share() {
             h("button", { class: "btn btn-outline", type: "button", id: "share-back", onclick: () => { view = "menu"; problem = null; draw("share-email"); } }, "Back"))));
     } else if (view === "link") {
       // A draft goes out this way too: the phone asks first, because the link is what sends it.
+      const has = shareFor(j.id);
       add(body,
         h("p", {}, h("strong", { text: "Send the report and copy its link?" })),
         h("p", { class: "muted", text: "The report is marked as submitted and its link is copied for you to paste to your client." }),
+        // A link that was already approved keeps that approval (one per link), so there is nothing to choose.
+        has && has.approval ? approvalLine(linkApproval(has), "share-approval") : askSwitch(askOn, (on) => { askOn = on; }),
         trouble(),
         h("div", { class: "actions" },
           h("button", { class: "btn btn-filled", type: "button", id: "share-link-yes", onclick: () => finish("link") }, icon("link"), "Send and copy link"),
@@ -403,10 +559,16 @@ function share() {
     if (how === "link") {
       busy("Making the link…");
       try {
-        const got = shareFor(j.id) || (await api.createShare(store.teamId, j.id));
+        // The job's link as it is, unless the choice to ask for approval says otherwise; a new link when there is none.
+        const had = shareFor(j.id), change = !!had && !had.approval && askOn !== asksThis();
+        const got = !had ? await shareJob(j.id, askOn ? { on: true, report: r.id } : null) : change ? await shareJob(j.id, { on: askOn, report: r.id }) : had;
         linkUrl = got.url;
         loadShares().catch(() => {});
-      } catch (e) { if (signedOut(e)) return; return failed(e && e.kind === "forbidden" ? e.message : "Couldn't make the link. Check your connection and try again. The report is still a draft."); }
+      } catch (e) {
+        if (signedOut(e)) return;
+        if (e && (e.code === "already_approved" || e.code === "no_approval")) { loadShares().catch(() => {}); return failed(`${e.message} The report is still a draft.`); }
+        return failed(e && e.kind === "forbidden" ? e.message : "Couldn't make the link. Check your connection and try again. The report is still a draft.");
+      }
     }
     const submit = async () => {
       problem = null; retry = null;
@@ -456,7 +618,7 @@ function shareAgain(reportId, route) {
   const r = report(reportId);
   if (again || pv || !r || !isSubmitted(r)) return;
   const full = canChange(), j = job(r.data.jobID), name = `report-${reportId}.pdf`;
-  let view = "menu", bytes = null, note = "", to = "", problem = null, linkUrl = "", working = "", retry = null, saved = "";
+  let view = "menu", bytes = null, note = "", to = "", problem = null, linkUrl = "", working = "", retry = null, saved = "", askOn = false;
   const body = h("div", { class: "sheet-body" });
   const d = h("dialog", { class: "sheet", id: "share-report", "aria-labelledby": "share-title" },
     h("header", { class: "sheet-top" }, h("h2", { id: "share-title", text: "Share report" }),
@@ -520,6 +682,7 @@ function shareAgain(reportId, route) {
       add(body,
         h("p", {}, h("strong", { text: "Create a client link and copy it?" })),
         h("p", { class: "muted", text: "This job has no client link yet. A client link is a web page your client opens without an account. It shows this job's submitted reports and their photos." }),
+        askSwitch(askOn, (on) => { askOn = on; }),
         trouble(),
         h("div", { class: "actions" },
           h("button", { class: "btn btn-filled", type: "button", id: "share-link-yes", onclick: () => makeLink() }, icon("link"), "Create and copy link"), backTo("share-link")));
@@ -532,13 +695,15 @@ function shareAgain(reportId, route) {
         h("div", { class: "actions" },
           h("button", { class: "btn btn-filled", type: "button", id: "share-copy", onclick: async () => {
             try { await navigator.clipboard.writeText(linkUrl); } catch { field.focus(); field.select(); try { document.execCommand("copy"); } catch { /* the link is selected; Ctrl+C or Cmd+C copies it */ } }
-            done(COPIED);
+            done(asked ? COPIED_ASKING : COPIED);
           } }, icon("copy"), "Copy link"),
           h("button", { class: "btn btn-outline", type: "button", id: "share-done", onclick: () => d.close() }, "Done")));
     }
     if (focus) document.getElementById(focus)?.focus();
   }
   const COPIED = "Link copied. Paste it into an email or message to your client.";
+  const COPIED_ASKING = "Link copied. It asks your client to approve this report. Paste it into an email or message to your client.";
+  let asked = false;      // the link just made asks for approval
   const busy = (text) => { working = text; me.sending = !!text; draw(); if (text) announce(text); };
   const failed = (text, focus) => { problem = text; busy(""); announce(text); draw(focus || "share-problem"); };
   const reason = (e) => (e && (e.kind === "offline" || e.kind === "server") ? "Check your connection and try again." : e && e.message && e.kind ? e.message : "Try again.");
@@ -587,14 +752,18 @@ function shareAgain(reportId, route) {
   async function makeLink() {
     problem = null;
     busy("Making the link…");
-    try { linkUrl = (await api.createShare(store.teamId, j.id)).url; loadShares().catch(() => {}); }
-    catch (e) { if (gone() || signedOut(e)) return; return failed(e && e.kind === "forbidden" ? e.message : "Couldn't make the link. Check your connection and try again.", "share-link-yes"); }
+    try { linkUrl = (await shareJob(j.id, askOn ? { on: true, report: reportId } : null)).url; asked = askOn; loadShares().catch(() => {}); }
+    catch (e) {
+      if (gone() || signedOut(e)) return;
+      if (e && e.code === "no_approval") { loadShares().catch(() => {}); view = "menu"; return failed(e.message, "share-link"); }
+      return failed(e && (e.kind === "forbidden" || e.code === "already_approved") ? e.message : "Couldn't make the link. Check your connection and try again.", "share-link-yes");
+    }
     if (gone()) return;
     busy("");
     copy();
   }
   async function copy() {
-    try { await navigator.clipboard.writeText(linkUrl); done(COPIED); }
+    try { await navigator.clipboard.writeText(linkUrl); done(asked ? COPIED_ASKING : COPIED); }
     catch { view = "copy"; draw("share-copy"); }
   }
 

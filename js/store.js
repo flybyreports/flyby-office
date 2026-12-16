@@ -186,3 +186,67 @@ export function recentActivity(days = 7) {
   }
   return out.sort((x, y) => y.at - x.at);
 }
+
+// ---- Client approval on the report link ----
+// A client link can ask the client to approve one report: they type their name and press Approve on the link, and the
+// service puts that on the report as its sign-off (signoffMethod "link"). Each link says where its approval stands:
+//   ask_approval      the company asked for approval on this link
+//   approval_report   the report it named (null: the newest submitted report on the link)
+//   approval          null, or { name, at, report, for_earlier_version, … } once the client has approved
+//   can_ask_again     the approved report has changed since (and is still there): asking again on the same link
+//                     clears that approval and shows the client the form again, for the report as it is now
+//   earlier_approvals approvals given on this link before the one above ([{ name, at, report }], oldest first)
+// An approval is for the words the client was shown. When the report has changed since, the service says
+// `for_earlier_version`, and that approval no longer counts as a sign-off for sending.
+// The choice, and the one sentence that says what it means, wherever it is offered.
+export const ASK_NAME = "Ask the client to approve", ASK_MEANS = "They type their name and tap Approve on the link. It counts as the report's sign-off.";
+export const ALREADY_APPROVED = "This job's client link has already been approved, so what it asks can't be changed. To ask again, switch the link off on the job's page and create a new one.";
+export const NO_APPROVAL_YET = "The link was made, but asking for approval isn't available yet, so it is a view-only link.";
+export const isLinkSignoff = (r) => !!r.data.signoffAt && r.data.signoffMethod === "link";
+// The report a link asks (or asked) the client to approve, or "" when there is none.
+export function linkAsksFor(s) {
+  if (!s) return "";
+  if (s.approval) return s.approval.report || "";
+  if (!s.ask_approval) return "";
+  if (s.approval_report) return s.approval_report;
+  const done = reportsOf(s.job_id).filter(isSubmitted).sort((a, b) => (Number(b.data.submittedAt) || 0) - (Number(a.data.submittedAt) || 0));
+  return done[0] ? done[0].id : "";
+}
+// Where approval stands on a link: null (never asked), { state: "waiting" }, or { state: "approved" | "earlier", name, at }.
+// A link that is waiting again after the company asked again also carries `earlier`: { name, at } of the last approval
+// of an earlier version of that report, or null.
+export function linkApproval(s) {
+  if (!s) return null;
+  if (s.approval) return { state: s.approval.for_earlier_version ? "earlier" : "approved", name: s.approval.name || "the client", at: Number(s.approval.at) || 0 };
+  return s.ask_approval ? { state: "waiting", earlier: earlierApproval(s, linkAsksFor(s)) } : null;
+}
+export function earlierApproval(s, reportId) {
+  const mine = ((s && s.earlier_approvals) || []).filter((a) => a && a.report === reportId), a = mine[mine.length - 1];
+  return a ? { name: a.name || "the client", at: Number(a.at) || 0 } : null;
+}
+// The same, for one report. (With the link switched off, a report approved on it still says so: that is on the report.)
+export function reportApproval(r) {
+  const s = shareFor(r.data.jobID), mine = !!s && linkAsksFor(s) === r.id;
+  if (mine && s.approval) return linkApproval(s);
+  // Asked again after the report changed: the report still carries the earlier approval as its sign-off until the
+  // client approves again, and the link is what says it is waiting.
+  const waiting = mine ? linkApproval(s) : null, again = !!waiting && !!waiting.earlier && waiting.earlier.at === Number(r.data.signoffAt);
+  if (isLinkSignoff(r) && !again) return { state: "approved", name: r.data.signoffName || "the client", at: Number(r.data.signoffAt) || 0 };
+  return waiting;
+}
+// True when the report's sign-off is an approval on the link for an earlier version of the report (whether or not
+// the client has since been asked again).
+export const signoffIsOld = (r) => isLinkSignoff(r) && ["earlier", "waiting"].includes((reportApproval(r) || {}).state);
+// True when the link can ask the client again for this report: it was approved there, and has changed since.
+export const canAskAgain = (r) => { const s = shareFor(r.data.jobID); return !!s && s.can_ask_again === true && !!s.approval && s.approval.report === r.id; };
+// Signed off for sending: any sign-off, except a link approval of an earlier version (the service's rule too).
+export const signedForSending = (r) => isSigned(r) && !signoffIsOld(r);
+// Creates the job's client link, or changes what an existing one asks. `ask` as in api.createShare.
+export async function shareJob(jobId, ask) {
+  let got;
+  try { got = await api.createShare(store.teamId, jobId, ask || undefined); }
+  catch (e) { if (e && e.code === "already_approved") e.message = ALREADY_APPROVED; throw e; }
+  // A service that does not know about approval yet makes a view-only link and says nothing about asking.
+  if (ask && ask.on && got.ask_approval !== true) throw Object.assign(new Error(NO_APPROVAL_YET), { kind: "refused", code: "no_approval", share: got });
+  return got;
+}

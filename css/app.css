@@ -166,6 +166,8 @@ strong { font-weight: 500; }
 .client-link h2 .icon { color: var(--primary); }
 .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .client-link .small { margin-top: 8px; }
+.client-link .switch { margin-top: 16px; }
+.client-link .approval-line { margin: 16px 0 0; }
 .confirm { margin-top: 16px; padding: 16px; border: 1px solid var(--error); border-radius: var(--radius); background: var(--white); }
 
 /* ---- Team ---- */
@@ -193,6 +195,10 @@ strong { font-weight: 500; }
 .signoff { margin-top: 32px; padding: 16px; border: 1px solid var(--ok); border-radius: var(--radius); background: var(--ok-bg); }
 .signoff-line { display: flex; gap: 8px; align-items: center; color: var(--ok); }
 .signoff .item-meta { margin-top: 4px; color: var(--text); }
+.signoff .actions { margin-top: 12px; }
+.preview-choices .pv-again { margin-top: 0; }
+.signoff-old { border-color: #79747E; background: var(--white); }
+.signoff-old .signoff-line { color: var(--soft); }
 .signature { display: block; max-width: 240px; max-height: 120px; margin-top: 8px; background: #fff; border-radius: 8px; }
 .team-only { background: var(--c2); border: 1px dashed #79747E; border-radius: var(--radius); padding: 24px; display: grid; gap: 12px; }
 .team-only h2 { display: flex; align-items: center; gap: 8px; font-size: 18px; }

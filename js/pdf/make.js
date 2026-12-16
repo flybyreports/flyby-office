@@ -4,7 +4,7 @@
 
 import { api } from "../api.js";
 import { photoLedHeader } from "../config.js";
-import { store, team, report, job, photo, blocksOf, photosOf } from "../store.js";
+import { store, team, report, job, photo, blocksOf, photosOf, signoffIsOld } from "../store.js";
 import { layout, PAGE, ASCENT } from "./layout.js";
 import { styleFor, coverFor } from "./look.js";
 
@@ -162,6 +162,8 @@ export async function model(reportId, assets, choice = {}) {
     if (num(d.signoffLatitude) !== null && num(d.signoffLongitude) !== null) how += ` Location: ${coordinateText(d.signoffLatitude, d.signoffLongitude)}.`;
     signoff = { name: d.signoffName, who: d.signoffRole ? `${d.signoffName} (${d.signoffRole})` : d.signoffName,
       when: `${dateLong(Number(d.signoffAt))} at ${clock(Number(d.signoffAt))}`, how, sig: sig ? { key: "signature:" + reportId, w: sig.w, h: sig.h } : null };
+    // Approved by the client on the report link: one plain line (see layout.js). `old`: the report has changed since.
+    if (d.signoffMethod === "link") signoff = { ...signoff, link: true, old: signoffIsOld(r), how: "", sig: null };
   }
   const m = {
     reportTitle: d.title || "", reportType: d.reportType || "", dateShort: dateShort(created), dateLong: dateLong(created),

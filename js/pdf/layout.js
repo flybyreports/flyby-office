@@ -496,8 +496,11 @@ export function layout(m, measure) {
   if (so) {
     ensure(so.sig ? 170 : 90);
     text("Sign-off", 15, { weight: "semibold", color: brand, before: 14, after: 6 });
-    text(`Approved by ${so.who || so.name} on ${so.when}.`, 11, { after: 4 });
-    text(so.how, 9.5, { color: DARK, after: 8 });
+    if (so.link) text(`Approved by ${so.name} on the report link, ${so.when}${so.old ? ", for an earlier version of this report" : ""}.`, 11, { after: 8 });
+    else {
+      text(`Approved by ${so.who || so.name} on ${so.when}.`, 11, { after: 4 });
+      text(so.how, 9.5, { color: DARK, after: 8 });
+    }
     if (so.sig) {
       const h = 60, w = Math.min(contentWidth * 0.6, so.sig.w / Math.max(so.sig.h, 1) * h);
       ops.push({ t: "image", key: so.sig.key, x: margin, y, w, h, clip: null });

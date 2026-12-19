@@ -6,7 +6,7 @@ import { api } from "../api.js";
 import { photoLedHeader } from "../config.js";
 import { store, team, report, job, photo, blocksOf, photosOf, signoffIsOld } from "../store.js";
 import { layout, PAGE, ASCENT } from "./layout.js";
-import { styleFor, coverFor } from "./look.js";
+import { styleFor, coverFor, companyName } from "./look.js";
 
 const FONT_FILES = { regular: "Roboto-Regular.ttf", semibold: "Roboto-Medium.ttf", bold: "Roboto-Bold.ttf" };
 export const FONT_FAMILY = "Flyby Report";
@@ -34,10 +34,12 @@ function lib() {
 }
 
 // ---- The company's usual look and logo: small files kept with the company's files, the same ones the phones use ----
-const looks = new Map();     // team id -> { look, logo }
+// The look also carries the company name printed on reports, which an admin can change on a phone at any time, so a
+// copy older than a minute is read again.
+const looks = new Map();     // team id -> { look, logo, at }
 export async function companyLook(fresh = false) {
-  const teamId = store.teamId;
-  if (!fresh && looks.has(teamId)) return looks.get(teamId);
+  const teamId = store.teamId, had = looks.get(teamId);
+  if (!fresh && had && Date.now() - had.at < 60_000) return had;
   const quiet = (p) => p.catch((e) => { if (e.kind === "missing") return null; throw e; });
   const [lookFile, logoFile] = await Promise.all([quiet(api.file(teamId, "report-look.json")), quiet(api.file(teamId, "company-logo.png"))]);
   let look = {};
@@ -48,7 +50,7 @@ export async function companyLook(fresh = false) {
     const head = new Uint8Array(await logoFile.slice(0, 8).arrayBuffer());
     if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) logo = logoFile;
   }
-  const out = { look: typeof look === "object" ? look : {}, logo };
+  const out = { look: typeof look === "object" && !Array.isArray(look) ? look : {}, logo, at: Date.now() };
   looks.set(teamId, out);
   return out;
 }
@@ -151,9 +153,10 @@ export async function model(reportId, assets, choice = {}) {
   // "Prepared by": the name on the report's details line when it has one; otherwise the person making this PDF (the phone's rule).
   const metaText = (blocks.find((b) => b.kind === "meta") || { text: "" }).text;
   const named = /Prepared by ([^·\n]+)/.exec(metaText);
-  const company = (team() && team().name) || "";
+  // The company name on the report: the one set with the company's look, otherwise the company's own name (see look.js).
+  const teamName = (team() && team().name) || "", company = companyName(look, teamName);
   let preparedBy = choice.preparedBy !== undefined ? choice.preparedBy : named ? named[1].trim() : (store.user && store.user.name) || "";
-  if (company && preparedBy.endsWith(", " + company)) preparedBy = preparedBy.slice(0, -company.length - 2);
+  for (const c of [company, teamName]) if (c && preparedBy.endsWith(", " + c)) preparedBy = preparedBy.slice(0, -c.length - 2);
   const created = Number(d.createdAt) || r.updatedAt || Date.now();
   const logoPic = logo ? assets.map.get("company-logo.png") : null;
   let signoff = null;

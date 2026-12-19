@@ -10,22 +10,34 @@ export const STYLES = [
 export const isStyle = (s) => STYLES.some((x) => x.key === s);
 
 // What a report's cover page shows. Saved on the report as a small piece of JSON (same keys as the phones).
+// `noPhoto` is true when someone chose "No cover photo" in the app (see the cover photo rule in layout.js).
+// `more` holds whatever else the JSON carries (settings a newer app added), so saving from here loses nothing.
+const COVER_KEYS = ["on", "square", "logo", "company", "title", "address", "date"];
 export function coverOptions(json, on = false) {
-  const c = { on, layout: "medium", square: false, logo: true, company: true, title: true, address: true, date: true };
+  const c = { on, layout: "medium", square: false, logo: true, company: true, title: true, address: true, date: true, noPhoto: false, more: {} };
   let d = null;
   try { d = typeof json === "string" ? JSON.parse(json) : null; } catch { d = null; }
-  if (!d || typeof d !== "object") return c;
-  for (const k of ["on", "square", "logo", "company", "title", "address", "date"]) if (typeof d[k] === "boolean") c[k] = d[k];
+  if (!d || typeof d !== "object" || Array.isArray(d)) return c;
+  for (const k of COVER_KEYS) if (typeof d[k] === "boolean") c[k] = d[k];
   if (["small", "medium", "large"].includes(d.layout)) c.layout = d.layout;
+  c.noPhoto = d.noPhoto === true;
+  for (const k of Object.keys(d)) if (!COVER_KEYS.includes(k) && k !== "layout" && k !== "noPhoto") c.more[k] = d[k];
   return c;
 }
-// Written with the keys in alphabetical order, as the phones write it.
-export const coverJson = (c) => JSON.stringify({ address: c.address, company: c.company, date: c.date, layout: c.layout, logo: c.logo, on: c.on, square: c.square, title: c.title });
+// Written with the keys in alphabetical order, as the phones write it. `noPhoto` is written only when it is true.
+export function coverJson(c) {
+  const all = { ...(c.more || {}), address: c.address, company: c.company, date: c.date, layout: c.layout, logo: c.logo, on: c.on, square: c.square, title: c.title, ...(c.noPhoto === true ? { noPhoto: true } : {}) };
+  return JSON.stringify(Object.fromEntries(Object.keys(all).sort().map((k) => [k, all[k]])));
+}
 
 // The style a report prints in: its own if it was given one, otherwise the company's usual.
 export const styleFor = (report, look) => (isStyle(report.style) ? report.style : isStyle(look && look.style) ? look.style : "classic");
 // The cover a report prints with: its own choices if it has any, otherwise the company's usual (on or off).
 export const coverFor = (report, look) => (typeof report.cover === "string" && report.cover ? coverOptions(report.cover) : coverOptions(null, !!(look && look.cover === true)));
+
+// The company name printed on a report: the one a team admin set with the company's report look (`company` in
+// report-look.json), otherwise the company's own name. The same rule as the phones, so everyone prints the same name.
+export const companyName = (look, teamName) => (look && typeof look.company === "string" && look.company.trim()) || String(teamName || "").trim();
 
 // ---- The company's report color. Colors here are [red, green, blue], each from 0 to 1. ----
 // Whatever is chosen, the report stays readable: words on the color turn black when the color is light, and

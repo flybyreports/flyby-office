@@ -258,8 +258,11 @@ export function layout(m, measure) {
   if (cover.on) {
     ops = []; pages.push(ops);
     pageNo += 1;
-    const coverBlock = (m.coverPhotoID && blocks.find((b) => b.photo && b.photo.id === m.coverPhotoID)) || (!m.coverOwn || !m.coverPhotoID ? firstPhoto : null);
-    const source = (m.coverPhotoID && m.jobPhotos && m.jobPhotos[m.coverPhotoID]) || (coverBlock && coverBlock.photo) || null;
+    // The cover photo, the same rule in every app: the photo chosen for the cover, if it is still there; otherwise none
+    // when "No cover photo" was chosen for this report (`noPhoto` in the report's own cover); otherwise the first photo.
+    const chosenBlock = m.coverPhotoID ? blocks.find((b) => b.photo && b.photo.id === m.coverPhotoID) : null;
+    const chosen = (m.coverPhotoID && m.jobPhotos && m.jobPhotos[m.coverPhotoID]) || (chosenBlock && chosenBlock.photo) || null;
+    const source = chosen || (m.coverOwn && cover.noPhoto ? null : firstPhoto && firstPhoto.photo) || null;
     const photo = source && source.key ? { key: source.key, pixels: 1800, quality: 0.75, pw: source.w, ph: source.h } : null;
     const frac = cover.layout === "small" ? 0.42 : cover.layout === "large" ? 1 : 0.68;
     let pw = contentWidth * frac, ph = 0;

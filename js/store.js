@@ -129,7 +129,7 @@ export const shareFor = (jobId) => (store.shares || []).find((s) => s.job_id ===
 let index = null;
 function built() {
   if (index) return index;
-  const by = { job: new Map(), photo: new Map(), report: new Map(), block: new Map(), comment: new Map() };
+  const by = { job: new Map(), photo: new Map(), report: new Map(), block: new Map(), comment: new Map(), visit: new Map() };
   for (const r of store.records.values()) if (by[r.kind]) by[r.kind].set(r.id, r);
   const group = (map, field) => {
     const out = new Map();
@@ -141,7 +141,8 @@ function built() {
     }
     return out;
   };
-  index = { by, photosOf: group(by.photo, "jobID"), reportsOf: group(by.report, "jobID"), blocksOf: group(by.block, "reportID"), commentsOf: group(by.comment, "blockID") };
+  index = { by, photosOf: group(by.photo, "jobID"), reportsOf: group(by.report, "jobID"), blocksOf: group(by.block, "reportID"), commentsOf: group(by.comment, "blockID"), visitsOf: group(by.visit, "jobID") };
+  for (const list of index.visitsOf.values()) list.sort(visitOrder);
   for (const list of index.photosOf.values()) list.sort((a, b) => photoTime(b) - photoTime(a));
   for (const list of index.reportsOf.values()) list.sort((a, b) => reportTime(b) - reportTime(a));
   for (const list of index.blocksOf.values()) list.sort((a, b) => (a.data.order || 0) - (b.data.order || 0));
@@ -185,6 +186,66 @@ export function recentActivity(days = 7) {
     if (Number(d.signoffAt) >= from) out.push({ what: "signed", at: Number(d.signoffAt), jobId: d.jobID, rec: r });
   }
   return out.sort((x, y) => y.at - x.at);
+}
+
+// ---- Assigned visits ----
+// A visit is a person, a day and the reports to complete on a job. It is not a calendar: a day, never a time of day.
+// The Android app defines the record (its Sync.kt), and this page reads and writes exactly that, through the same
+// pull and push as everything else:
+//   jobID         the job
+//   assigneeID    the Flyby account id of the person going
+//   assigneeName  their name as it was when the visit was assigned
+//   day           "yyyy-MM-dd", a calendar day where it was assigned (no time, no time zone)
+//   templates     the names of the reports to complete, a list of words
+//   note          up to 300 characters
+//   createdBy     the name of whoever assigned it
+//   createdAt     when (milliseconds)
+//   doneAt        when it was marked done (milliseconds), or null while it is still to do
+// Anything else a record carries is sent back untouched.
+export const NOTE_MAX = 300;
+// The reports a visit can ask for: the apps' built-in checklists, then the two other kinds of report. (A company's own
+// checklists are kept on the phone that made them and are not in the company's records, so this page cannot list
+// them; one already named on a visit is kept and shown.)
+export const VISIT_REPORTS = ["Roof Inspection", "Storm Damage", "Final Walkthrough", "Job Completion", "Site Safety", "Walk & Talk", "Photo report"];
+const two = (n) => String(n).padStart(2, "0");
+// A calendar day on this computer, as the record writes it. "Today" is this browser's own date.
+export const localDay = (d = new Date()) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+// The day as a date on this computer (noon, so no clock change can move it), or null when it is not a day.
+export function dayDate(day) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ""));
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+  return localDay(d) === m[0] ? d : null;
+}
+export function addDays(day, n) { const d = dayDate(day) || new Date(); d.setDate(d.getDate() + n); return localDay(d); }
+// The Sunday that starts the week `day` is in.
+export const weekStart = (day) => addDays(day, -(dayDate(day) || new Date()).getDay());
+// The apps' rule: done when doneAt holds a number.
+export const visitDone = (v) => v.data.doneAt !== null && v.data.doneAt !== undefined && !Number.isNaN(Number(v.data.doneAt));
+export const visitReports = (v) => (Array.isArray(v.data.templates) ? v.data.templates : []).map((t) => String(t)).filter((t) => t.trim());
+const visitOrder = (a, b) => (String(a.data.day) < String(b.data.day) ? -1 : String(a.data.day) > String(b.data.day) ? 1 : (Number(a.data.createdAt) || 0) - (Number(b.data.createdAt) || 0) || (a.id < b.id ? -1 : 1));
+export const visit = (id) => built().by.visit.get(id) || null;
+export const visitsOf = (jobId) => built().visitsOf.get(jobId) || [];
+// Every visit to a job that is here, by day and then in the order they were assigned (the apps' order).
+export const allVisits = () => [...built().by.visit.values()].filter((v) => built().by.job.has(v.data.jobID)).sort(visitOrder);
+// The people a visit can be given to: everyone on the team who can make reports.
+export const visitPeople = () => (team()?.members || []).filter((m) => m.role !== "viewer").map((m) => ({ id: m.id, name: m.name || m.email.split("@")[0] }));
+// Saves one visit (or removes it) through the same push the report editor uses. `base` is the change number this page
+// last saw for the visit (0 for a new one): if someone else changed it meanwhile the service does not save, and the
+// answer says so with their version: { conflict: true, theirs: record | null (they removed it), seq }.
+export async function saveVisit(id, data, base, remove = false) {
+  const teamId = store.teamId;
+  const got = await api.push(teamId, [{ kind: "visit", id, data, base, ...(remove ? { deleted: true } : {}) }]);
+  if (teamId !== store.teamId) return { ok: false };          // the company was switched while this was on its way
+  const c = (got.conflicts || []).find((x) => x.kind === "visit" && x.id === id);
+  if (c) {
+    if (c.deleted) dropRecord("visit", id); else putRecord(c);
+    return { ok: false, conflict: true, theirs: c.deleted ? null : c, seq: c.seq || 0 };
+  }
+  const saved = (got.saved || []).find((x) => x.kind === "visit" && x.id === id);
+  if (remove) dropRecord("visit", id);
+  else putRecord({ kind: "visit", id, data, seq: saved ? saved.seq : got.seq || 0, updatedAt: Date.now(), updatedBy: store.user ? store.user.id : "", deleted: false });
+  return { ok: true };
 }
 
 // ---- Client approval on the report link ----

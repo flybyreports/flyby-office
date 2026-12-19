@@ -8,7 +8,7 @@ import { forgetFiles, notice } from "./photos.js";
 import * as views from "./views.js";
 
 const app = document.getElementById("app");
-const SECTIONS = [["today", "Today"], ["jobs", "Jobs"], ["reports", "Reports"], ["team", "Team"]];
+const SECTIONS = [["today", "Today"], ["visits", "Visits"], ["jobs", "Jobs"], ["reports", "Reports"], ["team", "Team"]];
 let timer = 0, busy = false, shell = null;
 
 // ---------------------------------------------------------------- Starting
@@ -251,17 +251,18 @@ function draw(quiet = false, focusId = "") {
     if (key === r.section) shell.links[key].setAttribute("aria-current", "page"); else shell.links[key].removeAttribute("aria-current");
   }
   const names = Object.fromEntries(SECTIONS);
-  shell.root.className = "shell" + (r.kind ? " has-detail" : "") + (r.section === "team" ? " single" : "");
+  const single = r.section === "team" || r.section === "visits";      // one page, no list beside it
+  shell.root.className = "shell" + (r.kind && !single ? " has-detail" : "") + (single ? " single" : "");
   shell.list.textContent = "";
   // A report being edited is not rebuilt underneath the person typing: its boxes update themselves (see editor.js).
   const editingHere = (s) => !!s && s.kind === "report" && views.editingOnScreen(s.id, shell.detail);
   const leaveOtherEditing = (s) => { const id = views.editingId(); if (id && !(s && s.kind === "report" && s.id === id)) views.leaveEditing(); };
 
-  if (r.section === "team") {
+  if (single) {
     leaveOtherEditing(null);
     shell.detail.textContent = "";
-    add(shell.detail, views.teamPage(r));
-    document.title = `Team · ${team().name} · Flyby Reports`;
+    add(shell.detail, r.section === "team" ? views.teamPage(r) : views.visitsPage(r));
+    document.title = `${names[r.section]} · ${team().name} · Flyby Reports`;
   } else {
     // On a wide screen with nothing chosen, the newest item is shown so the right side is never blank.
     let shown = r.kind ? r : null;

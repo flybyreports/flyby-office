@@ -9,6 +9,8 @@ import * as editor from "./editor.js";
 import * as sending from "./send.js";
 import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip, approvalWords, approvalLine, earlierWords } from "./dom.js";
 import { photoFrame, openPhoto, download, notice, photoAlt } from "./photos.js";
+import { jobVisits, todayLine, dropVisits } from "./visits.js";
+export { visitsPage } from "./visits.js";
 
 // Things the page remembers while it is open (not saved anywhere).
 export const has = { job: (id) => !!job(id), report: (id) => !!report(id) };
@@ -24,6 +26,7 @@ const reportTitle = (r) => r.data.title || "Untitled report";
 export function todayList(route) {
   const box = h("div", {}, paneHead("Today", h("p", { class: "muted", text: "New photos and reports from the last 7 days. This list updates by itself." })));
   if (!store.loaded) return add(box, loading());
+  add(box, todayLine());      // "3 visits today, 1 done", only on a day that has visits
   const events = recentActivity(7);
   const days = new Map();
   for (const e of events) {
@@ -155,7 +158,31 @@ export function teamPage(route) {
       h("span", { class: "person-main" }, h("span", { class: "item-title", text: email }), h("span", { class: "item-sub", text: "Invited. They join when they sign in with this email address." })),
       h("span", { class: "person-role" }, h("span", { class: "chip chip-draft", text: ROLE_NAMES[(t.inviteRoles || {})[email]] || "Editor" }))));
   }
-  return add(box, list, signoffSetting(t, route));
+  // One "Reports" section: the sign-off setting (when the service knows it) and the company name printed on reports.
+  const controls = signoffSetting(t, route), name = reportName(t, route, !!controls);
+  return add(box, list, (controls || name) && add(h("section", { class: "block", id: "team-settings", "aria-labelledby": "team-settings-h" }, h("h2", { id: "team-settings-h", text: "Reports" })), controls, name));
+}
+
+// "Company name on reports": the one name every report carries, whoever makes it. A team admin sets it in the app with
+// the company's report look (report-look.json in the company's files); until then it is the company's own name. This
+// page only shows it: the office does not change the company's report look, so it never writes that file.
+const named = { team: "", name: null, asked: 0 };
+function reportName(t, route, below) {
+  if (named.team !== t.id) { named.team = t.id; named.name = null; named.asked = 0; }
+  if (route && Date.now() - named.asked > 15_000) {
+    named.asked = Date.now();
+    const teamId = t.id;
+    Promise.all([import("./pdf/make.js"), import("./pdf/look.js")]).then(async ([make, look]) => {
+      const name = look.companyName((await make.companyLook(true)).look, t.name);
+      if (store.teamId !== teamId || named.team !== teamId || name === named.name) return;
+      named.name = name;
+      if (!setting.saving) route.redraw();
+    }).catch(() => {});      // could not be read just now: nothing is shown rather than a name that may be wrong
+  }
+  if (!named.name) return null;
+  return h("div", { class: "switch switch-fixed" + (below ? " team-note" : ""), id: "report-name" }, h("span", { class: "switch-words" },
+    h("span", { class: "switch-name", text: "Company name on reports" }), h("span", { id: "report-name-value", text: named.name }),
+    h("span", { class: "style-note", id: "report-name-by", text: "A team admin sets this in the Flyby Reports app, under Report look." })));
 }
 
 // "Require sign-off before sending": one setting for the whole company, the same one the phones show. A team admin
@@ -168,7 +195,7 @@ function signoffSetting(t, route) {
   if (setting.team !== t.id) { setting.team = t.id; setting.problem = ""; setting.saving = false; }
   const on = requiresSignoff(t);
   const words = (...more) => h("span", { class: "switch-words" }, h("span", { class: "switch-name", id: "signoff-name", text: SIGNOFF_NAME }), h("span", { class: "style-note", id: "signoff-means", text: SIGNOFF_MEANS }), ...more);
-  const box = h("section", { class: "block", id: "team-settings", "aria-labelledby": "team-settings-h" }, h("h2", { id: "team-settings-h", text: "Reports" }));
+  const box = document.createDocumentFragment();
   if (t.role !== "owner") {
     return add(box, h("div", { class: "switch switch-fixed", id: "signoff-fixed" },
       words(h("span", { class: "style-note", id: "signoff-by", text: "Set by your team admin." })),
@@ -227,7 +254,7 @@ export function jobPage(route) {
   fact("Created", d.createdAt ? date(Number(d.createdAt)) : "");
   add(box, h("section", { class: "card", "aria-label": "Job details" }, facts));
 
-  add(box, clientLink(j, route));
+  add(box, clientLink(j, route), jobVisits(j, route));
 
   const reportBox = h("section", { class: "block" }, h("h2", {}, "Reports ", h("span", { class: "muted", text: `(${reports.length})` })));
   if (!reports.length) add(reportBox, empty("No reports for this job yet", "Reports your team starts for this job on a phone or tablet will be listed here, marked Draft or Submitted.", "reports"));
@@ -461,7 +488,7 @@ function teamOnly(r) {
 export const editingId = () => editor.openId();
 export const editingOnScreen = (reportId, within) => editor.onScreen(reportId, within);
 export const leaveEditing = () => editor.leavePage();
-export const dropEditing = () => { editor.drop(); sending.drop(); };
+export const dropEditing = () => { editor.drop(); sending.drop(); dropVisits(); };
 export const refreshSending = () => sending.refresh();
 export const unsavedEdits = () => editor.unsaved();
 // New data arrived while the editor is showing: the boxes update themselves; the Team only panel is rebuilt.

@@ -341,7 +341,7 @@ function approvalSheet(reportId, ctx) {
       // Approved, and the report has changed since: the same link can ask again.
       add(body,
         h("p", {}, h("strong", { text: "Ask your client to approve again?" })),
-        h("p", { class: "muted", id: "approval-means", text: `${state.name} approved an earlier version on ${fullWhen(state.at)}, and the report has changed since then. The same link will ask them to approve the report as it is now. Their earlier approval stays on record.` }),
+        h("p", { class: "muted", id: "approval-means", text: `${state.name} approved an earlier version on ${fullWhen(state.at)}, and the report has changed since then. Until you ask, their link still shows the version they approved. The same link will ask them to approve the report as it is now. Their earlier approval stays on record.` }),
         h("p", { class: "muted small", id: "approval-report", text: `Report: ${r.data.title || "Untitled report"}` }),
         trouble(),
         h("div", { class: "actions" },

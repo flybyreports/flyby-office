@@ -437,7 +437,7 @@ export function reportPage(route) {
     // Approved by the client on the report link: said as what it is. No signature was drawn, so none is shown.
     add(paper, h("section", { class: "signoff" + (old ? " signoff-old" : ""), "aria-label": "Sign-off" },
       h("p", { class: "signoff-line" }, icon("signed"), h("strong", { text: `Approved by ${d.signoffName || "the client"} (${d.signoffRole || "Client"}) on the report link` })),
-      h("p", { class: "item-meta", text: fullWhen(Number(d.signoffAt)) + (old ? " · For an earlier version. The report has changed since then." : "") }),
+      h("p", { class: "item-meta", text: fullWhen(Number(d.signoffAt)) + (old ? " · For an earlier version. The report has changed since then." + (approval.state === "earlier" ? " Your client still sees the version they approved." : "") : "") }),
       old && approval.state === "waiting" && h("p", { class: "item-meta", id: "signoff-waiting", text: "Your client has been asked to approve the report as it is now." }),
       old && approval.state === "earlier" && canChange() && canAskAgain(r) && h("div", { class: "actions" }, sending.askAgainButton(r, route, "report-ask-again"))));
   } else if (d.signoffAt) {

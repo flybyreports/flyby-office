@@ -104,7 +104,7 @@ export const approvalWords = (a) => (a.state === "waiting" ? "Waiting for the cl
 // One line: the state as a chip, then who and when. Read out, it is the sentence above.
 export function approvalLine(a, id, more = "") {
   if (a.state === "waiting") return h("p", { class: "status-line approval-line", id }, h("span", { class: "chip chip-draft" }, icon("clock"), "Waiting for the client to approve"), more && ` ${more}`);
-  if (a.state === "earlier") return h("p", { class: "status-line approval-line", id }, h("span", { class: "chip chip-draft" }, icon("signed"), "Approved for an earlier version"), ` ${a.name} approved on ${fullWhen(a.at)}. The report has changed since then.`);
+  if (a.state === "earlier") return h("p", { class: "status-line approval-line", id }, h("span", { class: "chip chip-draft" }, icon("signed"), "Approved for an earlier version"), ` ${a.name} approved on ${fullWhen(a.at)}. The report has changed since then. Your client still sees the version they approved.`);
   return h("p", { class: "status-line approval-line", id }, h("span", { class: "chip chip-ok" }, icon("check"), "Approved"), h("span", { text: ` by ${a.name} on ${fullWhen(a.at)}` }), more && ` ${more}`);
 }
 // The quiet line under "Waiting" after the company asked again: who approved the earlier version, and when.

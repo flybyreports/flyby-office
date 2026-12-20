@@ -3,6 +3,7 @@
   --surface: #FEF7FF; --c1: #F7F2FA; --c2: #F3EDF7; --c3: #ECE6F0; --white: #FFFFFF;
   --text: #1D1B20; --soft: #49454F; --outline: #CAC4D0;
   --primary: #6750A4; --strong: #4F378B; --on-primary: #FFFFFF; --primary-soft: #EADDFF;
+  --secondary-soft: #E8DEF8; --on-secondary-soft: #1D192B;   /* Material secondary container, and the text on it */
   --ok: #1B7F4C; --ok-bg: #E7F6EE; --error: #B3261E; --error-bg: #FCEEEE;
   --radius: 12px;
 }
@@ -103,12 +104,19 @@ strong { font-weight: 500; }
 .item-meta { color: var(--soft); font-size: 13px; }
 .items-card { border: 1px solid var(--outline); border-radius: var(--radius); overflow: hidden; background: var(--white); }
 .items-card .item:last-child { border-bottom: 0; }
-.segs { display: flex; margin-top: 16px; border: 1px solid #79747E; border-radius: 22px; overflow: hidden; background: var(--white); }
+/* Material 3 segmented buttons: 40px tall with the outline (48px to tap, by the ::after), the chosen one in secondary container with a check. */
+.segs { display: flex; margin-top: 16px; border: 1px solid #79747E; border-radius: 20px; background: var(--white); }
 .seg { flex: 1; min-height: 44px; padding: 8px; border: 0; border-right: 1px solid #79747E; background: none; color: var(--text); font-weight: 500; font-size: 14px; line-height: 1.2; font-family: inherit; cursor: pointer; }
-.seg:last-child { border-right: 0; }
-.seg.is-on { background: var(--primary-soft); color: var(--text); font-weight: 700; box-shadow: inset 0 -3px 0 var(--primary); }
+.seg { position: relative; min-height: 38px; padding: 0 12px; }
+.seg::after { content: ""; position: absolute; inset: -5px 0; }
+.seg:first-child { border-radius: 19px 0 0 19px; }
+.seg:last-child { border-right: 0; border-radius: 0 19px 19px 0; }
+.seg.is-on { background: var(--secondary-soft); color: var(--on-secondary-soft); }
+.seg .seg-check { display: none; width: 18px; height: 18px; margin-right: 8px; vertical-align: -4px; stroke-width: 2.2; }
+.seg.is-on .seg-check { display: inline-block; }
 .seg-n { font-weight: 400; color: var(--soft); }
-.seg:focus-visible { outline-offset: -3px; border-radius: 22px; }
+.seg.is-on .seg-n { color: var(--on-secondary-soft); }
+.seg:focus-visible { outline-offset: -3px; }
 .empty { display: grid; justify-items: center; gap: 8px; padding: 32px 24px; text-align: center; color: var(--soft); font-size: 15px; }
 .empty .icon { width: 32px; height: 32px; color: var(--primary); }
 .empty-title { color: var(--text); font-weight: 500; font-size: 16px; }
@@ -194,6 +202,11 @@ strong { font-weight: 500; }
 .visits-today .item-title { flex: 1; }
 .visits-today:hover { background: var(--primary-soft); }
 .visit-for { display: grid; gap: 2px; }
+.visits-switch { max-width: 360px; margin: 0 0 16px; }
+.visit-person { margin: 16px 0 8px; }
+.visit-people > .visit-person:first-child { margin-top: 0; }
+.visit-time { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.visit-time .field { flex: 1 1 160px; width: auto; }
 .choices { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .choices legend { padding: 0; margin-bottom: 4px; }
 .choices .segs { margin-top: 0; }

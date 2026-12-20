@@ -116,7 +116,7 @@ export function reportsList(route) {
   const all = allReports().filter((r) => job(r.data.jobID));
   const shown = filtered(all);
   const tab = (key, label, n) => h("button", { class: "seg" + (ui.reportFilter === key ? " is-on" : ""), type: "button", id: `filter-${key}`, "aria-pressed": ui.reportFilter === key ? "true" : "false",
-    onclick: () => { ui.reportFilter = key; route.redraw(); } }, `${label} `, h("span", { class: "seg-n", text: `(${n})` }));
+    onclick: () => { ui.reportFilter = key; route.redraw(); } }, icon("check", "seg-check"), `${label} `, h("span", { class: "seg-n", text: `(${n})` }));
   add(box, paneHead("Reports",
     h("div", { class: "segs", role: "group", "aria-label": "Show" },
       tab("all", "All", all.length), tab("drafts", "Drafts", all.filter((r) => !isSubmitted(r)).length), tab("submitted", "Submitted", all.filter(isSubmitted).length))));

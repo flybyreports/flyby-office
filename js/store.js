@@ -189,7 +189,8 @@ export function recentActivity(days = 7) {
 }
 
 // ---- Assigned visits ----
-// A visit is a person, a day and the reports to complete on a job. It is not a calendar: a day, never a time of day.
+// A visit is a person, a day (and, if it matters, a time of day) and the reports to complete on a job. It is not a
+// calendar: no lengths, no reminders, no time zones.
 // The Android app defines the record (its Sync.kt), and this page reads and writes exactly that, through the same
 // pull and push as everything else:
 //   jobID         the job
@@ -201,6 +202,7 @@ export function recentActivity(days = 7) {
 //   createdBy     the name of whoever assigned it
 //   createdAt     when (milliseconds)
 //   doneAt        when it was marked done (milliseconds), or null while it is still to do
+//   time          optional: "HH:mm" (24-hour), the job's own clock time. Missing, null or anything else = any time
 // Anything else a record carries is sent back untouched.
 export const NOTE_MAX = 300;
 // The reports a visit can ask for: the apps' built-in checklists, then the two other kinds of report. (A company's own
@@ -223,10 +225,14 @@ export const weekStart = (day) => addDays(day, -(dayDate(day) || new Date()).get
 // The apps' rule: done when doneAt holds a number.
 export const visitDone = (v) => v.data.doneAt !== null && v.data.doneAt !== undefined && !Number.isNaN(Number(v.data.doneAt));
 export const visitReports = (v) => (Array.isArray(v.data.templates) ? v.data.templates : []).map((t) => String(t)).filter((t) => t.trim());
-const visitOrder = (a, b) => (String(a.data.day) < String(b.data.day) ? -1 : String(a.data.day) > String(b.data.day) ? 1 : (Number(a.data.createdAt) || 0) - (Number(b.data.createdAt) || 0) || (a.id < b.id ? -1 : 1));
+// The visit's time of day as "HH:mm", or "" when it has none (missing, null, or not a time: all read as "any time").
+export const visitTime = (v) => (typeof v.data.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.data.time) ? v.data.time : "");
+// By day; within a day, visits with a time first (earliest first), then the rest in the order they were assigned.
+const byTime = (a, b) => { const x = visitTime(a), y = visitTime(b); return x && y ? (x < y ? -1 : x > y ? 1 : 0) : x ? -1 : y ? 1 : 0; };
+const visitOrder = (a, b) => (String(a.data.day) < String(b.data.day) ? -1 : String(a.data.day) > String(b.data.day) ? 1 : byTime(a, b) || (Number(a.data.createdAt) || 0) - (Number(b.data.createdAt) || 0) || (a.id < b.id ? -1 : 1));
 export const visit = (id) => built().by.visit.get(id) || null;
 export const visitsOf = (jobId) => built().visitsOf.get(jobId) || [];
-// Every visit to a job that is here, by day and then in the order they were assigned (the apps' order).
+// Every visit to a job that is here, by day, then by time, then in the order they were assigned (the apps' order).
 export const allVisits = () => [...built().by.visit.values()].filter((v) => built().by.job.has(v.data.jobID)).sort(visitOrder);
 // The people a visit can be given to: everyone on the team who can make reports.
 export const visitPeople = () => (team()?.members || []).filter((m) => m.role !== "viewer").map((m) => ({ id: m.id, name: m.name || m.email.split("@")[0] }));

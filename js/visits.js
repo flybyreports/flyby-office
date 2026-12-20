@@ -1,15 +1,16 @@
 // Assigned visits: who goes to which job on which day, and the reports to complete there.
-// Deliberately not a calendar: a visit has a day, not a time. Admins and editors assign and change; viewers look.
+// Deliberately not a calendar: a visit has a day and, if it matters, a time of day (no lengths, no reminders).
+// Admins and editors assign and change; viewers look.
 // The record is the Android app's (see store.js), so a visit made here is the same thing as one made on a phone.
 
-import { store, team, canChange, personName, job, allJobs, visit, visitsOf, allVisits, visitDone, visitReports, visitPeople, saveVisit,
-  localDay, dayDate, addDays, weekStart, VISIT_REPORTS, NOTE_MAX } from "./store.js";
+import { store, team, canChange, personName, job, allJobs, visit, visitsOf, allVisits, visitDone, visitReports, visitTime, visitPeople, saveVisit,
+  localDay, dayDate, addDays, VISIT_REPORTS, NOTE_MAX } from "./store.js";
 import { h, add, icon, date, count, announce } from "./dom.js";
 import { notice } from "./photos.js";
 
-// What the page remembers while it is open: the week showing (0 is this week), the visit whose "Remove?" is showing,
-// and the visit being saved.
-export const vui = { week: 0, confirm: "", busy: "" };
+// What the page remembers while it is open: "today" or "week" (the switch at the top), the week showing (0 is this
+// week: today and the six days after it), the visit whose "Remove?" is showing, and the visit being saved.
+export const vui = { mode: "week", week: 0, confirm: "", busy: "" };
 
 const VIEWER = "Your role is Viewer, so you can look at visits but not assign or change them. Ask a team admin or editor.";
 const NOT_ALLOWED = "Your role on this team doesn't allow changing visits. Ask a team admin or editor.";
@@ -29,6 +30,14 @@ const who = (data) => data.assigneeName || "Someone";
 const jobName = (j) => (j && j.data.name) || "Untitled job";
 const reportsOf = (data) => visitReports({ data });
 const isLate = (v) => !visitDone(v) && String(v.data.day) < localDay();
+// Which week a day is in, counted in steps of seven days from today (0: today and the six days after it, -1: the
+// seven days before today). Both are noon on this computer, so a clock change never moves the count.
+export const weekOf = (day, today) => Math.floor(Math.round((dayDate(day) - dayDate(today)) / 86_400_000) / 7);
+// A visit's time in this browser's own way of writing times ("9:00 AM" in US English), or "" when it has none.
+export function timeLabel(v) {
+  const t = visitTime(v);
+  return t ? new Date(2000, 0, 1, Number(t.slice(0, 2)), Number(t.slice(3))).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "";
+}
 
 // ---------------------------------------------------------------- Saving
 // `mine` is what this person wants: { fields } (those fields change), { remove: true }, or { whole } (the visit as a
@@ -73,7 +82,7 @@ function describe(data) {
   if (!data) return add(box, h("p", { class: "muted", text: "Removed" }));
   const j = job(data.jobID), reports = reportsOf(data);
   return add(box,
-    h("p", {}, h("strong", { text: `${who(data)} · ${dayLabel(data.day)}` })),
+    h("p", {}, h("strong", { text: [who(data), dayLabel(data.day), timeLabel({ data })].filter(Boolean).join(" · ") })),
     h("p", { text: jobName(j) }),
     reports.length > 0 && h("p", { text: "To complete: " + reports.join(", ") }),
     data.note && h("p", { text: `“${data.note}”` }),
@@ -109,7 +118,7 @@ function conflict(id, data, mine, got, route, said, focus) {
 function row(v, route, onJob) {
   const d = v.data, j = job(d.jobID), done = visitDone(v), late = isLate(v), reports = reportsOf(d), can = canChange(), busy = vui.busy === v.id;
   const title = `visit-title-${v.id}`;
-  const where = [!onJob && d.day !== localDay() && late ? dayLabel(d.day) : "", !onJob && j ? j.data.address : ""].filter(Boolean).join(" · ");
+  const where = [timeLabel(v), !onJob && d.day !== localDay() && late ? dayLabel(d.day) : "", !onJob && j ? j.data.address : ""].filter(Boolean).join(" · ");
   const li = h("li", { class: "visit", id: `visit-${v.id}` },
     h("div", { class: "visit-main" },
       onJob ? h("span", { class: "item-title", id: title, text: `${who(d)} · ${dayLabel(d.day)}` })
@@ -140,22 +149,30 @@ function row(v, route, onJob) {
 }
 const list = (visits, route, onJob = false) => h("ul", { class: "visit-list" }, visits.map((v) => row(v, route, onJob)));
 
-// ---------------------------------------------------------------- The Visits page: one week, by day
+// ---------------------------------------------------------------- The Visits page: today, or the week ahead
+// "Today": what is not done from earlier days, then today. "This week": the same, then today and the six days after
+// it, by day and then by person (days with nobody assigned are left out). The arrows step seven days at a time from
+// today: week N is today + 7×N and the six days after it, so no two weeks ever overlap (N = 0 is "This week").
 export function visitsPage(route) {
-  const t = team(), today = localDay(), can = canChange();
-  const start = addDays(weekStart(today), vui.week * 7), end = addDays(start, 6);
-  const name = vui.week === 0 ? "This week" : vui.week === 1 ? "Next week" : vui.week === -1 ? "Last week" : `Week of ${dayLabel(start)}`;
-  const range = `${words(start, { weekday: "short", month: "short", day: "numeric" })} to ${words(end, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}`;
+  const t = team(), today = localDay(), can = canChange(), onToday = vui.mode === "today";
+  const start = addDays(today, onToday ? 0 : vui.week * 7), end = addDays(start, 6);
+  const name = onToday ? "Today" : vui.week === 0 ? "This week" : vui.week === 1 ? "Next week" : vui.week === -1 ? "Last week" : `Week of ${dayLabel(start)}`;
+  const range = onToday ? words(today, { weekday: "long", month: "long", day: "numeric", year: "numeric" })
+    : `${words(start, { weekday: "short", month: "short", day: "numeric" })} to ${words(end, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}`;
   const move = (by, focus) => () => { vui.week = by === 0 ? 0 : vui.week + by; vui.confirm = ""; route.redraw(focus); announce(document.getElementById("visits-week").textContent); };
+  const show = (mode) => () => { if (vui.mode === mode) return; vui.mode = mode; vui.week = 0; vui.confirm = ""; route.redraw(`visits-mode-${mode}`); announce(document.getElementById("visits-week").textContent); };
+  const modes = [["today", "Today"], ["week", "This week"]].map(([mode, label]) =>
+    h("button", { class: "seg" + (vui.mode === mode ? " is-on" : ""), type: "button", id: `visits-mode-${mode}`, "aria-pressed": vui.mode === mode ? "true" : "false", onclick: show(mode) }, icon("check", "seg-check"), label));
   const box = h("div", { class: "page visits-page" },
     h("header", { class: "page-head" }, h("p", { class: "overline", text: t.name }), h("h1", { text: "Visits" }),
-      h("p", { class: "muted", text: "Who is going to which job on which day, and the reports to complete there. A visit has a day, not a time." })),
+      h("p", { class: "muted", text: "Who is going to which job on which day, and the reports to complete there. A time of day is optional." })),
+    h("div", { class: "segs visits-switch", role: "group", "aria-label": "Show" }, modes),
     h("div", { class: "visits-bar" },
-      h("div", { class: "visits-weeks", role: "group", "aria-label": "Week" },
-        h("button", { class: "icon-btn", type: "button", id: "visits-prev", "aria-label": "Previous week", title: "Previous week", onclick: move(-1, "visits-prev") }, icon("back")),
-        h("button", { class: "icon-btn", type: "button", id: "visits-next", "aria-label": "Next week", title: "Next week", onclick: move(1, "visits-next") }, icon("next")),
+      h("div", { class: "visits-weeks", role: "group", "aria-label": onToday ? "Day" : "Week" },
+        !onToday && h("button", { class: "icon-btn", type: "button", id: "visits-prev", "aria-label": "Previous week", title: "Previous week", onclick: move(-1, "visits-prev") }, icon("back")),
+        !onToday && h("button", { class: "icon-btn", type: "button", id: "visits-next", "aria-label": "Next week", title: "Next week", onclick: move(1, "visits-next") }, icon("next")),
         h("div", { class: "visits-when" }, h("h2", { id: "visits-week", text: name }), h("p", { class: "item-sub", id: "visits-range", text: range })),
-        vui.week !== 0 && h("button", { class: "btn btn-text", type: "button", id: "visits-this-week", onclick: move(0, "visits-next") }, "This week")),
+        !onToday && vui.week !== 0 && h("button", { class: "btn btn-text", type: "button", id: "visits-this-week", onclick: move(0, "visits-next") }, "This week")),
       can && h("button", { class: "btn btn-filled", type: "button", id: "visits-assign", onclick: () => openForm({ route, opener: "visits-assign", fromVisits: true }) }, icon("plus"), "Assign a visit")),
     !can && h("p", { class: "note visits-note", id: "visits-viewer" }, icon("lock"), VIEWER));
   if (!store.loaded) return add(box, h("p", { class: "muted", text: "Getting your team's work…" }));
@@ -166,16 +183,26 @@ export function visitsPage(route) {
       h("p", { text: can ? "Assign a visit to say who goes to which job on which day, and which reports to complete there." : "Visits your team assigns will be listed here, by day." })));
   }
   const on = (day) => all.filter((v) => v.data.day === day);
-  const section = (day, visits, id) => h("section", { class: "block visit-day", id, "aria-labelledby": id + "-h" },
-    h("h2", { id: id + "-h" }, [dayLabel(day) === "Today" || dayLabel(day) === "Tomorrow" ? dayLabel(day) : words(day, { weekday: "long" }), " "], h("span", { class: "muted", text: words(day, { month: "short", day: "numeric" }) })),
-    visits.length ? list(visits, route) : h("p", { class: "muted", text: "Nobody is assigned." }));
+  const heading = (day) => dayLabel(day) === "Today" || dayLabel(day) === "Tomorrow" ? dayLabel(day) + " " : words(day, { weekday: "long" }) + ", ";
+  const section = (day, visits, id, byPerson = false) => h("section", { class: "block visit-day", id, "aria-labelledby": id + "-h" },
+    h("h2", { id: id + "-h" }, heading(day), h("span", { class: "muted", text: words(day, { month: "short", day: "numeric" }) })),
+    !visits.length ? h("p", { class: "muted", text: "Nobody is assigned." }) : !byPerson ? list(visits, route) : people(visits));
+  // The day's visits person by person: the person signed in first, as "Name (you)" (the assign form's way), then the rest
+  // by name; each person's in the day's order. Headed in title small, muted (the existing .item-title + .item-sub).
+  const people = (visits) => {
+    const me = store.user ? store.user.id : "";
+    const mine = new Set(visits.filter((v) => me && v.data.assigneeID === me).map((v) => who(v.data)));
+    const names = [...new Set(visits.map((v) => who(v.data)))].sort((a, b) => (mine.has(b) - mine.has(a)) || a.localeCompare(b));
+    return h("div", { class: "visit-people" }, names.flatMap((n) => [h("h3", { class: "visit-person item-title item-sub", text: mine.has(n) ? `${n} (you)` : n }), list(visits.filter((v) => who(v.data) === n), route)]));
+  };
 
-  if (vui.week !== 0) {
+  if (!onToday && vui.week !== 0) {
     for (let i = 0; i < 7; i++) add(box, section(addDays(start, i), on(addDays(start, i)), `visits-day-${addDays(start, i)}`));
     return box;
   }
-  // This week: what is still open from earlier days is called out first (from any week, so nothing is forgotten),
-  // then today, then the days ahead. Earlier days of this week follow, with what was done on them.
+  // Today and this week: what is still open from earlier days is called out first (from any week, so nothing is
+  // forgotten). Then today (on "This week", each day ahead that has visits). On "This week" the last six days
+  // follow, with what was done on them.
   const late = all.filter(isLate);
   if (late.length) {
     add(box, h("section", { class: "block visit-day", id: "visits-overdue", "aria-labelledby": "visits-overdue-h" },
@@ -183,10 +210,16 @@ export function visitsPage(route) {
       h("p", { class: "note note-warn visits-late" }, icon("warn"), late.length === 1 ? "1 visit from an earlier day isn't done yet." : `${late.length} visits from earlier days aren't done yet.`),
       list(late, route)));
   }
-  for (let day = today; day <= end; day = addDays(day, 1)) add(box, section(day, on(day), day === today ? "visits-today" : `visits-day-${day}`));
-  for (let day = start; day < today; day = addDays(day, 1)) {
+  if (onToday) add(box, section(today, on(today), "visits-today"));
+  else {
+    const days = [];
+    for (let day = today; day <= end; day = addDays(day, 1)) if (on(day).length) days.push(day);
+    if (!days.length) add(box, h("p", { class: "muted block", id: "visits-week-none", text: "No visits in the next 7 days." }));
+    for (const day of days) add(box, section(day, on(day), day === today ? "visits-today" : `visits-day-${day}`, true));
+  }
+  for (let day = addDays(today, -6); !onToday && day < today; day = addDays(day, 1)) {
     const done = on(day).filter(visitDone);
-    if (done.length) add(box, section(day, done, `visits-day-${day}`));
+    if (done.length) add(box, section(day, done, `visits-day-${day}`, true));
   }
   return box;
 }
@@ -205,7 +238,7 @@ export function jobVisits(j, route) {
 export function todayLine() {
   const today = localDay(), visits = allVisits().filter((v) => v.data.day === today);
   if (!visits.length) return null;
-  return h("div", { class: "day" }, h("a", { class: "card visits-today", id: "today-visits", href: "#/visits", onclick: () => { vui.week = 0; } },
+  return h("div", { class: "day" }, h("a", { class: "card visits-today", id: "today-visits", href: "#/visits", onclick: () => { vui.mode = "today"; vui.week = 0; } },
     icon("visits"), h("span", { class: "item-title", text: `${count(visits.length, "visit")} today, ${visits.filter(visitDone).length} done` }), icon("next")));
 }
 
@@ -233,12 +266,16 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
     h("option", { value: "", text: "Choose a job" }), jobs.map((j) => h("option", { value: j.id, text: [jobName(j), j.data.address].filter(Boolean).join(" · ") })));
   const dateField = h("input", { class: "field", id: "visit-day", type: "date", required: true, value: day, onchange: (ev) => { if (dayDate(ev.target.value)) { day = ev.target.value; paintDay(); } }, oninput: (ev) => { if (dayDate(ev.target.value)) { day = ev.target.value; paintDay(); } } });
   const quick = [["today", "Today", () => today], ["tomorrow", "Tomorrow", () => addDays(today, 1)], ["other", "Another day", null]].map(([key, label, pick]) =>
-    h("button", { class: "seg", type: "button", id: `visit-day-${key}`, onclick: () => { if (pick) { day = pick(); dateField.value = day; paintDay(); } else { dateField.focus(); try { dateField.showPicker(); } catch { /* the field is in focus; typing a date works */ } } } }, label));
+    h("button", { class: "seg", type: "button", id: `visit-day-${key}`, onclick: () => { if (pick) { day = pick(); dateField.value = day; paintDay(); } else { dateField.focus(); try { dateField.showPicker(); } catch { /* the field is in focus; typing a date works */ } } } }, icon("check", "seg-check"), label));
   function paintDay() {
     const which = day === today ? 0 : day === addDays(today, 1) ? 1 : 2;
     quick.forEach((b, i) => { b.classList.toggle("is-on", i === which); b.setAttribute("aria-pressed", i === which ? "true" : "false"); });
   }
   paintDay();
+  // The time of day, optional: empty is "Any time". The browser's own time field, in its own way of writing times.
+  const oldTime = old ? visitTime(was) : "";
+  const timeField = h("input", { class: "field", id: "visit-time", type: "time", value: oldTime, "aria-describedby": "visit-time-hint" });
+  const anyTime = h("button", { class: "btn btn-text", type: "button", id: "visit-any-time", onclick: () => { timeField.value = ""; timeField.focus(); } }, "Any time");
   const note = h("textarea", { class: "field", id: "visit-note", rows: "3", maxlength: String(NOTE_MAX), placeholder: "e.g. Check the chimney flashing", "aria-describedby": "visit-note-hint" });
   note.value = old ? String(old.note || "").slice(0, NOTE_MAX) : "";
   const submit = h("button", { class: "btn btn-filled", type: "submit", id: "visit-save" }, old ? "Save" : "Assign");
@@ -250,6 +287,8 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
     if (!j) { say("Choose the job to visit."); return jobField.focus(); }
     if (!p) { say("Choose who is going."); return form.querySelector("input[name=visit-who]")?.focus(); }
     if (!dayDate(dateField.value)) { say("Choose the day."); return dateField.focus(); }
+    const at = /^([01]\d|2[0-3]):[0-5]\d/.exec(timeField.value)?.[0] || "";
+    if (timeField.validity.badInput || (timeField.value && !at)) { say("Finish the time, or choose Any time."); return timeField.focus(); }
     day = dateField.value;
     const reports = options.filter((o) => chosen.has(o)), words = note.value.trim().slice(0, NOTE_MAX);
     let mine, id = visitId;
@@ -258,21 +297,26 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
       const fields = {};
       if (p.id !== old.assigneeID) { fields.assigneeID = p.id; fields.assigneeName = p.name; }
       if (day !== old.day) fields.day = day;
+      if (at !== oldTime) fields.time = at || null;          // cleared: null, so every app knows it was taken off
       if (JSON.stringify(reports) !== JSON.stringify(reportsOf(old))) fields.templates = reports;
       if (words !== String(old.note || "")) fields.note = words;
       if (!Object.keys(fields).length) return d.close();
       mine = { fields };
     } else {
       id = crypto.randomUUID().toUpperCase();
-      mine = { whole: { jobID: j.id, assigneeID: p.id, assigneeName: p.name, day, templates: reports, note: words, createdBy: personName(me) || store.user?.name || "", createdAt: Date.now(), doneAt: null } };
+      mine = { whole: { jobID: j.id, assigneeID: p.id, assigneeName: p.name, day, templates: reports, note: words, createdBy: personName(me) || store.user?.name || "", createdAt: Date.now(), doneAt: null, ...(at ? { time: at } : {}) } };
     }
     working = true; submit.disabled = true; say("");
     const said = old ? "The visit was changed." : `Visit assigned to ${p.name} for ${dayLabel(day)}.`;
     const got = await send(id, mine, base, route, said, opener);
     working = false; submit.disabled = false;
     if (got === "saved") {
-      // From the Visits page, the week the visit is now in is the one showing, so it is seen.
-      if (fromVisits) { vui.week = Math.round((dayDate(weekStart(day)) - dayDate(weekStart(today))) / (7 * 86_400_000)); route.redraw(opener); }
+      // From the Visits page, the day or week the visit is now in is the one showing, so it is seen.
+      if (fromVisits && !(vui.mode === "today" && day === today)) {
+        vui.mode = "week";
+        vui.week = weekOf(day, today);
+        route.redraw(opener);
+      }
       d.close(); notice(said);
     }
     else if (got === "conflict") d.close();
@@ -286,7 +330,10 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
         h("span", { text: p.name + (p.id === me ? " (you)" : "") })))),
     h("fieldset", { class: "choices" }, h("legend", { text: "Which day" }),
       h("div", { class: "segs", role: "group", "aria-label": "Which day" }, quick),
-      h("div", { class: "search" }, h("label", { for: "visit-day", text: "Date" }), dateField)),
+      h("div", { class: "search" }, h("label", { for: "visit-day", text: "Date" }), dateField),
+      h("div", { class: "search" }, h("label", { for: "visit-time", text: "Time (optional)" }),
+        h("div", { class: "visit-time" }, timeField, anyTime),
+        h("p", { class: "style-note", id: "visit-time-hint", text: "Leave it empty for any time." }))),
     h("fieldset", { class: "choices", id: "visit-reports" }, h("legend", { text: "Reports to complete" }),
       h("p", { class: "style-note", text: "Optional. They see these on the visit so they know what's expected." }),
       options.map((o, i) => h("label", { class: "choice" },
@@ -311,4 +358,4 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
 }
 
 // Leaving the company or signing out: nothing of a visit stays open.
-export function dropVisits() { vui.week = 0; vui.confirm = ""; vui.busy = ""; document.getElementById("visit-form-sheet")?.close(); document.getElementById("visit-conflict")?.remove(); }
+export function dropVisits() { vui.mode = "week"; vui.week = 0; vui.confirm = ""; vui.busy = ""; document.getElementById("visit-form-sheet")?.close(); document.getElementById("visit-conflict")?.remove(); }

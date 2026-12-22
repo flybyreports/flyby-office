@@ -189,7 +189,8 @@ async function signOut() {
 // ---------------------------------------------------------------- The frame
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
-  const section = SECTIONS.some(([k]) => k === parts[0]) ? parts[0] : "today";
+  // "payments" (the company's payment requests) has no place in the rail: it is reached from Today and the Team page.
+  const section = SECTIONS.some(([k]) => k === parts[0]) || parts[0] === "payments" ? parts[0] : "today";
   const kind = parts[1] === "job" || parts[1] === "report" ? parts[1] : "";
   return { section, kind, id: kind ? parts[2] || "" : "" };
 }
@@ -241,6 +242,7 @@ function draw(quiet = false, focusId = "") {
   const r = route();
   r.redraw = (id) => draw(true, id || "");
   r.problem = problem;
+  r.sync = async () => { try { if (await pull()) draw(true); } catch (e) { problem(e); } };
   const same = shell.last === location.hash;
   const keepFocus = focusId || (quiet || same ? document.activeElement?.id : "");
   const scroll = quiet || same ? [shell.list.scrollTop, shell.detail.scrollTop, window.scrollY] : [shell.list.scrollTop, 0, 0];
@@ -250,8 +252,8 @@ function draw(quiet = false, focusId = "") {
     shell.links[key].classList.toggle("is-on", key === r.section);
     if (key === r.section) shell.links[key].setAttribute("aria-current", "page"); else shell.links[key].removeAttribute("aria-current");
   }
-  const names = Object.fromEntries(SECTIONS);
-  const single = r.section === "team" || r.section === "visits";      // one page, no list beside it
+  const names = { ...Object.fromEntries(SECTIONS), payments: "Payments" };
+  const single = r.section === "team" || r.section === "visits" || r.section === "payments";      // one page, no list beside it
   shell.root.className = "shell" + (r.kind && !single ? " has-detail" : "") + (single ? " single" : "");
   shell.list.textContent = "";
   // A report being edited is not rebuilt underneath the person typing: its boxes update themselves (see editor.js).
@@ -261,7 +263,7 @@ function draw(quiet = false, focusId = "") {
   if (single) {
     leaveOtherEditing(null);
     shell.detail.textContent = "";
-    add(shell.detail, r.section === "team" ? views.teamPage(r) : views.visitsPage(r));
+    add(shell.detail, r.section === "team" ? views.teamPage(r) : r.section === "payments" ? views.paymentsPage(r) : views.visitsPage(r));
     document.title = `${names[r.section]} · ${team().name} · Flyby Reports`;
   } else {
     // On a wide screen with nothing chosen, the newest item is shown so the right side is never blank.

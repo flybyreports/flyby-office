@@ -5,7 +5,8 @@ import { API, CONTACT } from "./config.js";
 
 export class Problem extends Error {
   // kind: "signedout" | "offline" | "forbidden" | "missing" | "refused" | "server"
-  // code: the service's own name for a refusal the page handles specially ("signoff_required", "already_approved"), or "".
+  // code: the service's own name for a refusal the page handles specially ("signoff_required", "already_approved",
+  //       the payment codes such as "plan_required" or "payments_blocked"), or "".
   constructor(kind, message, code = "") { super(message); this.kind = kind; this.code = code; }
 }
 
@@ -41,8 +42,8 @@ async function send(method, path, body, raw, file) {
   const said = told && typeof told.error === "string" ? told.error : "", code = told && typeof told.code === "string" ? told.code : "";
   const signingIn = path.startsWith("/auth/start") || path.startsWith("/auth/verify");
   if (reply.status === 401 && !signingIn) throw new Problem("signedout", SENTENCES.signedout);
-  if (reply.status === 403) throw new Problem("forbidden", said || SENTENCES.forbidden);
-  if (reply.status === 404) throw new Problem("missing", SENTENCES.missing);
+  if (reply.status === 403) throw new Problem("forbidden", said || SENTENCES.forbidden, code);
+  if (reply.status === 404) throw new Problem("missing", SENTENCES.missing, code);
   if (reply.status >= 500) throw new Problem("server", signingIn && said ? said : SENTENCES.server);
   throw new Problem("refused", said || SENTENCES.server, code);
 }
@@ -58,11 +59,18 @@ export const api = {
   // as `me`. (A service that does not know the setting yet answers with a refusal, so the page offers no switch then.)
   setSignoff: (team, on) => send("PATCH", `/teams/${team}`, { requireSignoff: !!on }),
   signOut: () => send("POST", "/auth/signout", {}),
-  pull: (team, since) => send("GET", `/teams/${team}/pull?since=${since}`),
+  // `payments`, when given, is this page's payment cursor: the answer then also carries the company's payment requests
+  // and payments (see store.js). Without it the answer is exactly what it always was.
+  pull: (team, since, payments) => send("GET", `/teams/${team}/pull?since=${since}` + (payments === undefined ? "" : `&payments=${payments}`)),
   // Saves records. Each may carry `base`, the change number last seen for it: the service then refuses that record if
   // someone else changed it meanwhile, and the reply lists it under `conflicts` with their version (see editor.js).
   push: (team, records) => send("POST", `/teams/${team}/push`, { records }),
   shares: (team) => send("GET", `/teams/${team}/shares`),
+  // Payment requests (the service's docs/payments-contract.md). Settings: only a team admin may change them; send only
+  // the fields to change. The reply is { settings }.
+  paymentSettings: (team, fields) => send("PATCH", `/teams/${team}/payment-settings`, fields),
+  // The client's link for one payment request: { url, … }. Asking again for the same request gives the same link.
+  paymentLink: (team, request, withReport) => send("POST", `/teams/${team}/payment-links`, { request, withReport: !!withReport }),
   // `ask`, when given, says whether the link asks the client to approve: { on, report }. `report` (only with on) names
   // the report to approve; a draft named this way is shown on the link. Without `ask` the request is what it always was.
   createShare: (team, job, ask) => send("POST", `/teams/${team}/shares`, ask ? { job, askApproval: !!ask.on, ...(ask.on && ask.report ? { report: ask.report } : {}) } : { job }),

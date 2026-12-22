@@ -87,6 +87,7 @@ export async function refreshPlan() {
 
 export function resetRecords() {
   store.records = new Map(); store.seq = 0; store.loaded = false; store.shares = null; index = null;
+  resetPay();
 }
 
 // Asks for everything after the last change seen. Returns true when something changed.
@@ -94,8 +95,12 @@ export async function pull() {
   const teamId = store.teamId;
   let changed = false;
   for (let page = 0; page < 200; page++) {
-    const got = await api.pull(teamId, store.seq);
+    const got = await api.pull(teamId, store.seq, pay.cursor);
     if (teamId !== store.teamId) return false;          // the company was switched while this was on its way
+    // Payment requests come in the same answer, on their own cursor (payments.js has the rules). No `payments` key: this
+    // service has no payments, so they are hidden and none are sent.
+    const paid = takePayments(got.payments);
+    if (paid.changed) changed = true;
     for (const r of got.records || []) {
       const key = `${r.kind}:${r.id}`;
       const have = store.records.get(key);
@@ -104,7 +109,7 @@ export async function pull() {
       changed = true;
     }
     store.seq = got.seq || store.seq;
-    if (!got.more) break;
+    if (!got.more && !paid.more) break;
   }
   if (!store.loaded) { store.loaded = true; changed = true; }
   if (changed) index = null;
@@ -197,7 +202,7 @@ export function recentActivity(days = 7) {
 //   assigneeID    the Flyby account id of the person going
 //   assigneeName  their name as it was when the visit was assigned
 //   day           "yyyy-MM-dd", a calendar day where it was assigned (no time, no time zone)
-//   templates     the names of the reports to complete, a list of words
+//   templates     the names of the reports to complete, a list of words (built-in checklists: see CHECKLISTS)
 //   note          up to 300 characters
 //   createdBy     the name of whoever assigned it
 //   createdAt     when (milliseconds)
@@ -205,10 +210,31 @@ export function recentActivity(days = 7) {
 //   time          optional: "HH:mm" (24-hour), the job's own clock time. Missing, null or anything else = any time
 // Anything else a record carries is sent back untouched.
 export const NOTE_MAX = 300;
+// Built-in checklists are told apart by a stable id, never by the name shown (owner decision 6, 22 Dec 2026). Their
+// names are now sentence case ("Roof inspection"); before that they were Title Case ("Roof Inspection"). The phones
+// differ in what they store: Android uses the id ("roof-inspection") and keeps the old name in saved data; the iPhone
+// keeps the old Title Case name as its key. Both match names in any case, and so does this page: a stored id, the
+// name now or the old name all mean the same checklist. What a visit already says is never rewritten, and a built-in
+// newly ticked here is written under its old name, the one every copy of the apps, old or new, recognizes.
+export const CHECKLISTS = [
+  { id: "roof-inspection", name: "Roof inspection", former: "Roof Inspection" },
+  { id: "storm-damage", name: "Storm damage", former: "Storm Damage" },
+  { id: "final-walkthrough", name: "Final walkthrough", former: "Final Walkthrough" },
+  { id: "job-completion", name: "Job completion", former: "Job Completion" },
+  { id: "site-safety", name: "Site safety", former: "Site Safety" },
+];
+const OTHER_REPORTS = ["Walk & Talk", "Photo report"];
+const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+// Which built-in checklist a stored name or id means, or null (a company's own checklist, or another kind of report).
+export const checklistOf = (stored) => CHECKLISTS.find((c) => same(c.id, stored) || same(c.name, stored) || same(c.former, stored)) || null;
+// How a stored report name is shown: a built-in under its name now, anything else as it was written.
+export const reportLabel = (stored) => { const c = checklistOf(stored); return c ? c.name : String(stored); };
+// Whether two stored names mean the same report (a built-in under its id, old or new name; or the same words in any case).
+export const sameReport = (a, b) => same(a, b) || (!!checklistOf(a) && checklistOf(a) === checklistOf(b));
 // The reports a visit can ask for: the apps' built-in checklists, then the two other kinds of report. (A company's own
 // checklists are kept on the phone that made them and are not in the company's records, so this page cannot list
-// them; one already named on a visit is kept and shown.)
-export const VISIT_REPORTS = ["Roof Inspection", "Storm Damage", "Final Walkthrough", "Job Completion", "Site Safety", "Walk & Talk", "Photo report"];
+// them; one already named on a visit is kept and shown.) `label` is shown; `write` is what a new tick stores.
+export const VISIT_REPORTS = [...CHECKLISTS.map((c) => ({ label: c.name, write: c.former })), ...OTHER_REPORTS.map((r) => ({ label: r, write: r }))];
 const two = (n) => String(n).padStart(2, "0");
 // A calendar day on this computer, as the record writes it. "Today" is this browser's own date.
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
@@ -316,4 +342,108 @@ export async function shareJob(jobId, ask) {
   // A service that does not know about approval yet makes a view-only link and says nothing about asking.
   if (ask && ask.on && got.ask_approval !== true) throw Object.assign(new Error(NO_APPROVAL_YET), { kind: "refused", code: "no_approval", share: got });
   return got;
+}
+
+
+// ---- Payment requests ----
+// A company can ask a client for money and note what came in (the service's docs/payments-contract.md; the rules for
+// every app are build/mockups/payments-spec.md). Optional, off unless a team admin turns it on. Flyby never moves, holds
+// or confirms money. It is a "payment request", never an invoice or a receipt. Money is whole cents, never decimals.
+// Payment data never comes with the team's own records: it is asked for with `payments=<cursor>` on the same pull and
+// answered on its own cursor, only to people with the right (an admin, or an editor while "Let editors use payments" is
+// on). This page keeps it in memory only, like everything else.
+//   supported  the last answer had a `payments` key (an older service, during a rollback, has none)
+//   access     this person may see and use payments right now
+//   settings   the company's settings: { on, link, how, editors, planActive, blocked } (admins always; others while they have access)
+//   requests   id -> { id, data: { jobId, reportId, amountCents, currency, what, createdBy, createdAt, canceledAt }, seq }
+//   payments   id -> { id, data: { requestId, amountCents, method, receivedOn, note, recordedBy, createdAt }, seq }
+export const pay = { supported: false, access: false, settings: null, cursor: 0, requests: new Map(), payments: new Map() };
+function resetPay() { Object.assign(pay, { supported: false, access: false, settings: null, cursor: 0, requests: new Map(), payments: new Map() }); }
+
+// Takes in a pull's `payments`. Returns { changed, more }: whether anything shown changed, and whether to ask again.
+function takePayments(p) {
+  const was = JSON.stringify([pay.supported, pay.access, pay.settings]);
+  let changed = false, more = false;
+  if (!p || typeof p !== "object") {
+    // A service without payments: hide them; what is here and the cursor stay, so a service put back carries on.
+    pay.supported = false; pay.access = false; pay.settings = null;
+  } else {
+    pay.supported = true;
+    pay.settings = p.settings && typeof p.settings === "object" ? p.settings : null;
+    if (p.access !== true) {
+      // The right is gone (switched off, editors switched off, made a viewer): nothing about payments stays on the page,
+      // and the cursor starts again, so everything comes again when the right comes back.
+      pay.access = false;
+      if (pay.requests.size || pay.payments.size || pay.cursor) changed = true;
+      pay.requests = new Map(); pay.payments = new Map(); pay.cursor = 0;
+    } else {
+      pay.access = true;
+      for (const r of p.records || []) {
+        const map = r.kind === "payment_request" ? pay.requests : r.kind === "payment" ? pay.payments : null;
+        if (!map || typeof r.id !== "string") continue;
+        const have = map.get(r.id);
+        if (have && (have.seq || 0) > (r.seq || 0)) continue;
+        // A record whose job was deleted arrives deleted; it comes again in full if the job is put back.
+        if (r.deleted) map.delete(r.id); else map.set(r.id, { id: r.id, data: r.data || {}, seq: r.seq || 0, updatedAt: r.updatedAt, updatedBy: r.updatedBy });
+        changed = true;
+      }
+      pay.cursor = Number(p.seq) || pay.cursor;
+      more = p.more === true;
+    }
+  }
+  if (was !== JSON.stringify([pay.supported, pay.access, pay.settings])) changed = true;
+  return { changed, more };
+}
+
+export const isAdmin = (t = team()) => !!t && t.role === "owner";
+// Payments show anywhere on the page: on, the person's role includes them, and Flyby hasn't switched them off.
+export const payShown = () => pay.supported && pay.access && !!pay.settings && pay.settings.on === true && pay.settings.blocked !== true;
+// New requests (and their links) need an active plan; recording on existing ones still works without.
+export const payCanRequest = () => payShown() && pay.settings.planActive !== false;
+// The settings a team admin sees on the Team page (they are told about them even while payments are off).
+export const paySettingsShown = () => isAdmin() && pay.supported && !!pay.settings;
+// The settings as the service last said them (after this page changed them, straight away).
+export function keepPaySettings(settings) { if (settings && typeof settings === "object") pay.settings = settings; }
+
+// A request with its payments and what follows from them. Worked out, never kept.
+//   received = sum of its payments; left = what is still owed, never below zero (two phones recording at the same time
+//   without a signal may go over: that shows as Paid); state = "canceled" | "paid" | "outstanding".
+export function requestView(r) {
+  const pays = [...pay.payments.values()].filter((p) => p.data.requestId === r.id)
+    .sort((a, b) => (String(a.data.receivedOn) < String(b.data.receivedOn) ? -1 : String(a.data.receivedOn) > String(b.data.receivedOn) ? 1 : (Number(a.data.createdAt) || 0) - (Number(b.data.createdAt) || 0)));
+  const amount = Math.trunc(Number(r.data.amountCents) || 0), received = pays.reduce((n, p) => n + Math.trunc(Number(p.data.amountCents) || 0), 0);
+  const left = Math.max(0, amount - received), canceled = r.data.canceledAt !== null && r.data.canceledAt !== undefined;
+  const last = pays.reduce((a, p) => (!a || (Number(p.data.createdAt) || 0) > (Number(a.data.createdAt) || 0) || ((Number(p.data.createdAt) || 0) === (Number(a.data.createdAt) || 0) && p.id > a.id) ? p : a), null);
+  return { request: r, payments: pays, amount, received, left, canceled, state: canceled ? "canceled" : left === 0 ? "paid" : "outstanding", last, canCancel: !canceled && pays.length === 0 };
+}
+// Every request on a job that is still here, newest first. Only while payments show.
+export function requestViews(jobId = "") {
+  if (!payShown()) return [];
+  return [...pay.requests.values()].filter((r) => (!jobId || r.data.jobId === jobId) && job(r.data.jobId))
+    .sort((a, b) => (Number(b.data.createdAt) || 0) - (Number(a.data.createdAt) || 0) || (a.id < b.id ? 1 : -1)).map(requestView);
+}
+// What the company is still owed: what is left on requests that are not canceled, on jobs that are still here.
+export const outstandingTotal = (views) => views.filter((v) => !v.canceled).reduce((n, v) => n + v.left, 0);
+
+// Sends payment records, on their own (never with the team's records), and keeps the service's answer on the page.
+// Each record is { kind, id, data, deleted? }. A new record goes whole; a cancel only { canceledAt }; an undo is the
+// payment deleted. Saved records are never sent whole again (they are frozen once saved), and `source` never goes.
+// Returns { saved: [...], refused: [{ kind, id, code, error, record? }], conflicts: [...] }.
+export async function pushPayments(records) {
+  const teamId = store.teamId;
+  const got = await api.push(teamId, records);
+  if (teamId !== store.teamId) return { saved: [], refused: [], conflicts: [] };
+  const answer = got.payments || { saved: [], refused: [], conflicts: [] };
+  const mapOf = (kind) => (kind === "payment_request" ? pay.requests : pay.payments);
+  for (const s of answer.saved || []) {
+    const sent = records.find((r) => r.kind === s.kind && r.id === s.id);
+    if (!sent) continue;
+    const map = mapOf(s.kind), have = map.get(s.id);
+    if (sent.deleted) map.delete(s.id);
+    else map.set(s.id, { id: s.id, data: have ? { ...have.data, ...sent.data } : { ...sent.data }, seq: s.seq || 0, updatedAt: Date.now(), updatedBy: store.user ? store.user.id : "" });
+  }
+  // Someone else's newer copy, or the stored copy that comes back with a refusal: that is what is true now.
+  for (const c of answer.conflicts || []) { const map = mapOf(c.kind); if (c.deleted) map.delete(c.id); else map.set(c.id, { id: c.id, data: c.data || {}, seq: c.seq || 0 }); }
+  for (const r of answer.refused || []) if (r.record && r.record.data) mapOf(r.kind).set(r.id, { id: r.id, data: r.record.data, seq: r.record.seq || 0 });
+  return { saved: answer.saved || [], refused: answer.refused || [], conflicts: answer.conflicts || [] };
 }

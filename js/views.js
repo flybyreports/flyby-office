@@ -10,7 +10,9 @@ import * as sending from "./send.js";
 import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip, approvalWords, approvalLine, earlierWords } from "./dom.js";
 import { photoFrame, openPhoto, download, notice, photoAlt } from "./photos.js";
 import { jobVisits, todayLine, dropVisits } from "./visits.js";
+import { jobPayments, todayPayments, paymentSettings, dropPayments } from "./payments.js";
 export { visitsPage } from "./visits.js";
+export { paymentsPage } from "./payments.js";
 
 // Things the page remembers while it is open (not saved anywhere).
 export const has = { job: (id) => !!job(id), report: (id) => !!report(id) };
@@ -27,6 +29,7 @@ export function todayList(route) {
   const box = h("div", {}, paneHead("Today", h("p", { class: "muted", text: "New photos and reports from the last 7 days. This list updates by itself." })));
   if (!store.loaded) return add(box, loading());
   add(box, todayLine());      // "3 visits today, 1 done", only on a day that has visits
+  add(box, todayPayments());  // what the company is still owed, only while payments show (the phones' Home card)
   const events = recentActivity(7);
   const days = new Map();
   for (const e of events) {
@@ -160,7 +163,8 @@ export function teamPage(route) {
   }
   // One "Reports" section: the sign-off setting (when the service knows it) and the company name printed on reports.
   const controls = signoffSetting(t, route), name = reportName(t, route, !!controls);
-  return add(box, list, (controls || name) && add(h("section", { class: "block", id: "team-settings", "aria-labelledby": "team-settings-h" }, h("h2", { id: "team-settings-h", text: "Reports" })), controls, name));
+  return add(box, list, (controls || name) && add(h("section", { class: "block", id: "team-settings", "aria-labelledby": "team-settings-h" }, h("h2", { id: "team-settings-h", text: "Reports" })), controls, name),
+    paymentSettings(route, () => route.sync()));      // team admins only, and only when the service has payments
 }
 
 // "Company name on reports": the one name every report carries, whoever makes it. A team admin sets it in the app with
@@ -254,7 +258,8 @@ export function jobPage(route) {
   fact("Created", d.createdAt ? date(Number(d.createdAt)) : "");
   add(box, h("section", { class: "card", "aria-label": "Job details" }, facts));
 
-  add(box, clientLink(j, route), jobVisits(j, route));
+  // The phones' order: Visits, then Payments, then the rest.
+  add(box, clientLink(j, route), jobVisits(j, route), jobPayments(j, route));
 
   const reportBox = h("section", { class: "block" }, h("h2", {}, "Reports ", h("span", { class: "muted", text: `(${reports.length})` })));
   if (!reports.length) add(reportBox, empty("No reports for this job yet", "Reports your team starts for this job on a phone or tablet will be listed here, marked Draft or Submitted.", "reports"));
@@ -385,11 +390,11 @@ export function reportPage(route) {
       h("p", { class: "overline" }, "Report for ", j ? h("a", { href: `#/${route.section}/job/${j.id}`, text: j.data.name || "Untitled job" }) : "a job that was removed"),
       h("h1", { id: "report-h1", text: title }),
       h("p", { class: "chips" }, statusChip(submitted),
-        approval && approval.state === "waiting" && (old || !d.signoffAt) ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("clock"), "Waiting for the client to approve")
+        approval && approval.state === "waiting" && (old || !d.signoffAt) ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("waiting"), "Waiting for the client to approve")
           : old ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("signed"), "Approved for an earlier version")
           : d.signoffAt ? h("span", { class: "chip chip-ok" }, icon("signed"), "Signed off")
-          : approval && approval.state === "waiting" ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("clock"), "Waiting for the client to approve")
-          : d.signoffRequestedAt ? h("span", { class: "chip chip-draft" }, icon("clock"), "Waiting for sign-off") : null)),
+          : approval && approval.state === "waiting" ? h("span", { class: "chip chip-draft", id: "chip-approval" }, icon("waiting"), "Waiting for the client to approve")
+          : d.signoffRequestedAt ? h("span", { class: "chip chip-draft" }, icon("waiting"), "Waiting for sign-off") : null)),
     !editing && pdfSlot));
   if (editing) add(box, editor.bar());       // its own row, so it stays in view while a long report scrolls
   const pdfNote = h("div", { class: "pdf-note" });
@@ -488,7 +493,7 @@ function teamOnly(r) {
 export const editingId = () => editor.openId();
 export const editingOnScreen = (reportId, within) => editor.onScreen(reportId, within);
 export const leaveEditing = () => editor.leavePage();
-export const dropEditing = () => { editor.drop(); sending.drop(); dropVisits(); };
+export const dropEditing = () => { editor.drop(); sending.drop(); dropVisits(); dropPayments(); };
 export const refreshSending = () => sending.refresh();
 export const unsavedEdits = () => editor.unsaved();
 // New data arrived while the editor is showing: the boxes update themselves; the Team only panel is rebuilt.

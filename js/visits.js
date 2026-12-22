@@ -4,7 +4,7 @@
 // The record is the Android app's (see store.js), so a visit made here is the same thing as one made on a phone.
 
 import { store, team, canChange, personName, job, allJobs, visit, visitsOf, allVisits, visitDone, visitReports, visitTime, visitPeople, saveVisit,
-  localDay, dayDate, addDays, VISIT_REPORTS, NOTE_MAX } from "./store.js";
+  localDay, dayDate, addDays, VISIT_REPORTS, NOTE_MAX, reportLabel, sameReport } from "./store.js";
 import { h, add, icon, date, count, announce } from "./dom.js";
 import { notice } from "./photos.js";
 
@@ -84,7 +84,7 @@ function describe(data) {
   return add(box,
     h("p", {}, h("strong", { text: [who(data), dayLabel(data.day), timeLabel({ data })].filter(Boolean).join(" · ") })),
     h("p", { text: jobName(j) }),
-    reports.length > 0 && h("p", { text: "To complete: " + reports.join(", ") }),
+    reports.length > 0 && h("p", { text: "To complete: " + reports.map(reportLabel).join(", ") }),
     data.note && h("p", { text: `“${data.note}”` }),
     h("p", { text: visitDone({ data }) ? "Done" : "Not yet" }));
 }
@@ -124,7 +124,7 @@ function row(v, route, onJob) {
       onJob ? h("span", { class: "item-title", id: title, text: `${who(d)} · ${dayLabel(d.day)}` })
         : h("a", { class: "item-title", id: title, href: `#/jobs/job/${d.jobID}`, text: jobName(j) }),
       where && h("span", { class: "item-sub", text: where }),
-      reports.length > 0 && h("span", { class: "item-sub", text: "To complete: " + reports.join(", ") }),
+      reports.length > 0 && h("span", { class: "item-sub", text: "To complete: " + reports.map(reportLabel).join(", ") }),
       d.note && h("span", { class: "item-meta", text: `“${d.note}”` + (d.createdBy ? ` · ${d.createdBy}` : "") })),
     !onJob && h("span", { class: "visit-who" }, icon("person"), h("span", { text: who(d) })),
     done ? h("span", { class: "chip chip-ok visit-state" }, icon("check"), "Done")
@@ -254,11 +254,15 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
   const people = visitPeople();
   // Someone who has since left the team (or become a viewer) stays as they are on a visit they already have.
   if (old && old.assigneeID && !people.some((p) => p.id === old.assigneeID)) people.push({ id: old.assigneeID, name: who(old) });
-  const options = [...VISIT_REPORTS, ...(old ? reportsOf(old).filter((r) => !VISIT_REPORTS.includes(r)) : [])];
+  // What the visit already says is kept as it was written ("Roof Inspection", "roof-inspection" or "Roof inspection" all
+  // tick "Roof inspection"); a report ticked here for the first time is written as VISIT_REPORTS says.
+  const stored = old ? reportsOf(old) : [];
+  const options = [...VISIT_REPORTS, ...stored.filter((r) => !VISIT_REPORTS.some((o) => sameReport(o.write, r))).map((r) => ({ label: r, write: r }))]
+    .map((o) => ({ ...o, write: stored.find((r) => sameReport(o.write, r)) ?? o.write }));
   const me = store.user ? store.user.id : "";
   let person = old ? old.assigneeID : (people.find((p) => p.id === me) || people[0] || { id: "" }).id;
   let day = old && dayDate(old.day) ? old.day : today, working = false;
-  const chosen = new Set(old ? reportsOf(old) : []);
+  const chosen = new Set(options.filter((o) => stored.some((r) => sameReport(o.write, r))).map((o) => o.write));
 
   const err = h("p", { class: "error", role: "alert", id: "visit-problem", hidden: true });
   const say = (text) => { err.hidden = !text; err.textContent = ""; if (text) add(err, icon("close"), text); };
@@ -290,7 +294,7 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
     const at = /^([01]\d|2[0-3]):[0-5]\d/.exec(timeField.value)?.[0] || "";
     if (timeField.validity.badInput || (timeField.value && !at)) { say("Finish the time, or choose Any time."); return timeField.focus(); }
     day = dateField.value;
-    const reports = options.filter((o) => chosen.has(o)), words = note.value.trim().slice(0, NOTE_MAX);
+    const reports = options.filter((o) => chosen.has(o.write)).map((o) => o.write), words = note.value.trim().slice(0, NOTE_MAX);
     let mine, id = visitId;
     if (old) {
       // Only what was changed here is sent as a change, so someone else's change to the rest is not undone.
@@ -337,8 +341,8 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
     h("fieldset", { class: "choices", id: "visit-reports" }, h("legend", { text: "Reports to complete" }),
       h("p", { class: "style-note", text: "Optional. They see these on the visit so they know what's expected." }),
       options.map((o, i) => h("label", { class: "choice" },
-        h("input", { type: "checkbox", id: `visit-report-${i}`, value: o, checked: chosen.has(o), onchange: (ev) => { if (ev.target.checked) chosen.add(o); else chosen.delete(o); } }),
-        h("span", { text: o })))),
+        h("input", { type: "checkbox", id: `visit-report-${i}`, value: o.write, checked: chosen.has(o.write), onchange: (ev) => { if (ev.target.checked) chosen.add(o.write); else chosen.delete(o.write); } }),
+        h("span", { text: o.label })))),
     h("div", { class: "search" }, h("label", { for: "visit-note", text: "Note (optional)" }), note,
       h("p", { class: "style-note", id: "visit-note-hint", text: `Up to ${NOTE_MAX} characters.` })),
     err,

@@ -194,7 +194,7 @@ function drawSide() {
       needsSignoff(p.id) && h("p", { class: "note", id: "pv-signoff" }, icon("signed"), !approvedEarlier(r) ? (job(r.data.jobID) ? SIDE_SIGNOFF : SIDE_SIGNOFF_APP) : canAskAgain(r) ? SIDE_SIGNOFF_OLD : SIDE_SIGNOFF_OLD_APP),
       needsSignoff(p.id) && approvedEarlier(r) && canAskAgain(r) && h("div", { class: "actions pv-again" },
         h("button", { class: "btn btn-outline", type: "button", id: "pv-ask-again", onclick: () => askOnLink(p) }, icon("link"), ASK_AGAIN)),
-      needsSignoff(p.id) && (reportApproval(r) || {}).state === "waiting" && h("p", { class: "note", role: "status", id: "pv-approval" }, icon("clock"), SIDE_WAITING),
+      needsSignoff(p.id) && (reportApproval(r) || {}).state === "waiting" && h("p", { class: "note", role: "status", id: "pv-approval" }, icon("waiting"), SIDE_WAITING),
       p.said && h("p", { class: "note", role: "status", id: "pv-saved" }, icon("check"), p.said),
       p.missing > 0 && h("p", { class: "note note-warn", id: "pv-missing" }, icon("warn"), `${p.missing === 1 ? "1 photo hasn't" : `${p.missing} photos haven't`} finished uploading from the phone, so ${p.missing === 1 ? "it is" : "they are"} not in this PDF yet.`)),
     h("div", { class: "preview-send" },

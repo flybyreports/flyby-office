@@ -132,7 +132,7 @@ function card(...inside) {
       h("p", { class: "brand" }, logo(), !SIGNUP_PAGE && h("span", { class: "brand-office", text: "Office" }),
         onTestServer && h("span", { class: "chip chip-test", title: "This copy of the page uses the test server, not the real one." }, "Test server")),
       ...inside),
-    h("p", { class: "entry-foot" }, "Need help? Email ", h("a", { href: `mailto:${CONTACT}`, text: CONTACT }))));
+    h("p", { class: "entry-foot" }, "Need help? ", h("a", { href: `mailto:${CONTACT}`, text: CONTACT }))));
 }
 function titled(title) { document.title = `${title} · Anthus`; }
 function focusFirst(el) { (el || app.querySelector("h1"))?.focus(); }
@@ -178,8 +178,8 @@ function askEmail(mode, message) {
   card(h("h1", { text: signup ? "Create your company" : "Sign in" }),
     message && h("p", { class: "note", role: "status" }, icon("lock"), message),
     h("p", { class: "muted", text: signup
-      ? "Start with your email address. We'll email you a six-digit code. There is no password. Your first job and first complete report are free."
-      : "Use the email address you use in the Anthus app. We'll email you a six-digit code. There is no password." }),
+      ? "Start with your work email address. We'll send you a six-digit sign-in code. No password needed. Your first job and first complete report are free."
+      : "Use the same email address you use in the Anthus app. We'll send you a six-digit sign-in code. No password needed." }),
     form,
     h("p", { class: "entry-switch" }, signup ? "Already use Anthus? " : "New to Anthus? ",
       h("a", { href: signup ? OFFICE_HOME : SIGNUP_HOME, id: signup ? "to-signin" : "to-signup", text: signup ? "Sign in" : "Create your company" })));

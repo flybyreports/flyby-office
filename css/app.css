@@ -626,3 +626,9 @@ a.share-row { text-decoration: none; }
 }
 @media (prefers-reduced-motion: no-preference) { .btn, .item, .rail-icon, .icon-btn { transition: background-color .12s, box-shadow .12s; } .spinner { animation: spin .8s linear infinite; } }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Today's empty state: where to go next (owner's Office review, 31 Dec). */
+.empty .empty-actions { justify-content: center; margin-top: 8px; }
+.today-switch { max-width: 320px; }
+/* Stop sharing sits apart from the everyday actions, at the end of the row (it asks before it does anything). */
+.actions .push-end { margin-left: auto; }

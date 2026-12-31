@@ -55,11 +55,11 @@ export function linkHost(raw) {
 // The phones' words for what the service refuses about payments (the same on iPhone and Android).
 export const WORDS = {
   plan: "Payments need a paid plan.",
-  name: "Your company name can't be used for payment pages. Contact Flyby support.",
+  name: "Your company name can't be used for payment pages. Contact Anthus support.",
   link: "That link can't be used. Use the payment page from your own payment service.",
-  blocked: "Payments are switched off for your company. Contact Flyby support.",
+  blocked: "Payments are switched off for your company. Contact Anthus support.",
   // Plans are bought in the store on a phone or tablet; this page can't sell one.
-  planHow: "A team admin chooses a plan in the Flyby Reports app on a phone or tablet, under Account. Plans can't be bought on this page.",
+  planHow: "A team admin chooses a plan in the Anthus app on a phone or tablet, under Account. Plans can't be bought on this page.",
   gone: "Payments aren't available.",
 };
 const tooMuch = (left) => `That's more than the ${money(left)} left on this request.`;
@@ -150,7 +150,7 @@ export function jobPayments(j, route) {
   const views = requestViews(j.id).filter((v) => !v.canceled);
   return h("section", { class: "block", id: "job-payments", "aria-labelledby": "job-payments-h" },
     h("div", { class: "block-head" }, h("h2", { id: "job-payments-h", text: "Payments" }),
-      payCanRequest() && h("button", { class: "btn btn-outline", type: "button", id: "pay-request", onclick: () => openRequest(j.id, route, "pay-request") }, icon("plus"), "Request payment")),
+      payCanRequest() && h("button", { class: "btn btn-outline", type: "button", id: "pay-request", onclick: () => openRequest(j.id, route, "pay-request") }, "Request payment")),
     views.length ? list(views, route, false) : h("p", { class: "muted", id: "job-payments-none", text: "No payment requests on this job." }));
 }
 
@@ -458,7 +458,7 @@ export function paymentSettings(route, refresh) {
     if (store.teamId === teamId) route.redraw(st.linkProblem ? "pay-link" : "pay-settings-save");
   } },
     h("div", { class: "search" }, h("label", { for: "pay-link", text: "Your payment link (optional)" }), link, linkHelp,
-      h("p", { class: "style-note", id: "pay-link-where", text: "From Square, Stripe, PayPal or any service you use. The money goes straight to you, never through Flyby." })),
+      h("p", { class: "style-note", id: "pay-link-where", text: "From Square, Stripe, PayPal or any service you use. The money goes straight to you, never through Anthus." })),
     h("div", { class: "search" }, h("label", { for: "pay-how", text: "Other ways to pay (optional)" }), how, howCount,
       h("p", { class: "style-note pay-warn", id: "pay-how-warn", text: "Clients see this under the amount. Don't put bank account numbers here, because anyone with the link can read it." })),
     h("label", { class: "switch", for: "pay-editors" }, h("span", { class: "switch-words" }, h("span", { class: "switch-name", text: "Let editors use payments" }),

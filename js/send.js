@@ -84,16 +84,16 @@ async function checkPlan(p) {
 const approvedEarlier = (r) => signoffIsOld(r) && (reportApproval(r) || {}).state === "earlier";
 const needsSignoff = (id) => { const r = report(id); return !!r && requiresSignoff() && !signedForSending(r); };
 // The report is filed under a job, so its client link can ask the client to approve it.
-const SIGNOFF_NEEDED = "Your company requires a client's or manager's sign-off before a report is sent, and this report isn't signed off yet. You can share the report link and ask your client to approve it there, or get a sign-off in the Flyby Reports app on a phone or tablet. Then send the report from here or from the app.";
+const SIGNOFF_NEEDED = "Your company requires a client's or manager's sign-off before a report is sent, and this report isn't signed off yet. You can share the report link and ask your client to approve it there, or get a sign-off in the Anthus app on a phone or tablet. Then send the report from here or from the app.";
 // No job, so no link: the app is the only way (the words this message has always had).
-const SIGNOFF_NEEDED_APP = "Your company requires a client's or manager's sign-off before a report is sent, and this report isn't signed off yet. A sign-off can't be collected on this page. Get it in the Flyby Reports app on a phone or tablet, then send the report from there or from here.";
+const SIGNOFF_NEEDED_APP = "Your company requires a client's or manager's sign-off before a report is sent, and this report isn't signed off yet. A sign-off can't be collected on this page. Get it in the Anthus app on a phone or tablet, then send the report from there or from here.";
 // Approved on the link, then changed: the same link can ask the client again.
-const SIGNOFF_NEEDED_OLD = "Your company requires a client's or manager's sign-off before a report is sent. This report was approved on the report link, but it has changed since then, so that approval is for an earlier version. You can ask your client to approve it again on the same link, or get a new sign-off in the Flyby Reports app on a phone or tablet.";
+const SIGNOFF_NEEDED_OLD = "Your company requires a client's or manager's sign-off before a report is sent. This report was approved on the report link, but it has changed since then, so that approval is for an earlier version. You can ask your client to approve it again on the same link, or get a new sign-off in the Anthus app on a phone or tablet.";
 // …and when the link cannot ask again (it is switched off, or the service does not say it can).
-const SIGNOFF_NEEDED_OLD_APP = "Your company requires a client's or manager's sign-off before a report is sent. This report was approved on the report link, but it has changed since then, so that approval is for an earlier version. To send it, get a new sign-off in the Flyby Reports app on a phone or tablet.";
-const SIDE_SIGNOFF = "This report needs a sign-off before it can be sent. Ask your client to approve it on the report link, or collect a sign-off in the Flyby Reports app on a phone or tablet.";
-const SIDE_SIGNOFF_APP = "This report needs a sign-off before it can be sent. Sign-offs are collected in the Flyby Reports app on a phone or tablet.";
-const SIDE_SIGNOFF_OLD = "This report was approved on the report link for an earlier version, and it has changed since then. Ask your client to approve it again on the link, or collect a new sign-off in the Flyby Reports app on a phone or tablet.";
+const SIGNOFF_NEEDED_OLD_APP = "Your company requires a client's or manager's sign-off before a report is sent. This report was approved on the report link, but it has changed since then, so that approval is for an earlier version. To send it, get a new sign-off in the Anthus app on a phone or tablet.";
+const SIDE_SIGNOFF = "This report needs a sign-off before it can be sent. Ask your client to approve it on the report link, or collect a sign-off in the Anthus app on a phone or tablet.";
+const SIDE_SIGNOFF_APP = "This report needs a sign-off before it can be sent. Sign-offs are collected in the Anthus app on a phone or tablet.";
+const SIDE_SIGNOFF_OLD = "This report was approved on the report link for an earlier version, and it has changed since then. Ask your client to approve it again on the link, or collect a new sign-off in the Anthus app on a phone or tablet.";
 const SIDE_SIGNOFF_OLD_APP = "This report was approved on the report link for an earlier version, and it has changed since then. It needs a new sign-off before it can be sent.";
 const SIDE_WAITING = "Waiting for the client to approve on the report link. This page updates by itself when they do.";
 const ASK_AGAIN = "Ask the client again";
@@ -608,7 +608,7 @@ function share() {
 // Viewers get Download PDF and Print only: the service lets a viewer read the stored PDF (that is "Open PDF"), but
 // not email a report or create a client link.
 let again = null;      // the one "Share PDF again" panel that is open, or null
-const NO_PDF = "There is no PDF stored for this report, so it can't be opened or shared from here. The phone or tablet that submitted it hasn't uploaded one. You can still share it from the Flyby Reports app on that phone or tablet.";
+const NO_PDF = "There is no PDF stored for this report, so it can't be opened or shared from here. The phone or tablet that submitted it hasn't uploaded one. You can still share it from the Anthus app on that phone or tablet.";
 export const noPdfText = NO_PDF;
 export function shareAgainButton(r, route) {
   return h("button", { class: "btn btn-outline", type: "button", id: "share-again", onclick: () => shareAgain(r.id, route) }, icon("send"), "Share PDF again");

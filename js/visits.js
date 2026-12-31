@@ -3,7 +3,7 @@
 // Admins and editors assign and change; viewers look.
 // The record is the Android app's (see store.js), so a visit made here is the same thing as one made on a phone.
 
-import { store, team, canChange, personName, job, allJobs, visit, visitsOf, allVisits, visitDone, visitReports, visitTime, visitPeople, saveVisit,
+import { store, team, canChange, personName, job, allJobs, visit, visitsOf, allVisits, visitDone, visitReports, visitTime, visitPeople, saveVisit, canDeleteWork,
   localDay, dayDate, addDays, VISIT_REPORTS, NOTE_MAX, reportLabel, sameReport } from "./store.js";
 import { h, add, icon, date, count, announce } from "./dom.js";
 import { notice } from "./photos.js";
@@ -63,6 +63,11 @@ async function send(id, mine, base, route, said, focus) {
     return told;
   }
   vui.busy = "";
+  if (got.refused) {
+    // Deleting is admin-only in this company: the visit stays where it was, and the page says so.
+    vui.confirm = ""; notice(got.refused); announce(got.refused); route.redraw(focus);
+    return got.refused;
+  }
   if (got.conflict) {
     if (mine.remove && !got.theirs) { vui.confirm = ""; notice("Someone else already removed this visit."); route.redraw(); return "saved"; }
     route.redraw();
@@ -130,7 +135,7 @@ function row(v, route, onJob) {
     done ? h("span", { class: "chip chip-ok visit-state" }, icon("check"), "Done")
       : h("span", { class: "chip chip-draft visit-state" }, late && icon("clock"), late ? "Not done yet" : "Not yet"));
   if (!can) return li;
-  if (vui.confirm === v.id) {
+  if (vui.confirm === v.id && canDeleteWork()) {
     return add(li, h("div", { class: "confirm visit-confirm", role: "group", "aria-label": "Remove this visit?" },
       h("p", {}, h("strong", { text: "Remove this visit? " }), `${who(d)}'s visit to ${jobName(j)} (${dayLabel(d.day)}) will be removed for everyone on your team.`),
       h("div", { class: "actions" },
@@ -145,7 +150,8 @@ function row(v, route, onJob) {
     done ? h("button", { class: "btn btn-text", type: "button", id: `visit-undo-${v.id}`, disabled: busy, "aria-describedby": title, onclick: press({ doneAt: null }, "Marked not done.", `visit-done-${v.id}`) }, "Mark not done")
       : h("button", { class: "btn btn-outline", type: "button", id: `visit-done-${v.id}`, disabled: busy, "aria-describedby": title, onclick: press({ doneAt: Date.now() }, "Marked done.", `visit-undo-${v.id}`) }, icon("check"), "Mark done"),
     h("button", { class: "btn btn-text", type: "button", id: `visit-change-${v.id}`, disabled: busy, "aria-describedby": title, onclick: () => openForm({ visitId: v.id, route, opener: `visit-change-${v.id}`, fromVisits: !onJob }) }, "Change"),
-    h("button", { class: "btn btn-text", type: "button", id: `visit-remove-${v.id}`, disabled: busy, "aria-describedby": title, onclick: () => { vui.confirm = v.id; route.redraw(`visit-remove-no-${v.id}`); } }, "Remove")));
+    // (Not offered to an editor while a team admin has made deleting admin-only: see "Editors can delete" on the Team page.)
+    canDeleteWork() && h("button", { class: "btn btn-text", type: "button", id: `visit-remove-${v.id}`, disabled: busy, "aria-describedby": title, onclick: () => { vui.confirm = v.id; route.redraw(`visit-remove-no-${v.id}`); } }, "Remove")));
 }
 const list = (visits, route, onJob = false) => h("ul", { class: "visit-list" }, visits.map((v) => row(v, route, onJob)));
 
@@ -173,7 +179,7 @@ export function visitsPage(route) {
         !onToday && h("button", { class: "icon-btn", type: "button", id: "visits-next", "aria-label": "Next week", title: "Next week", onclick: move(1, "visits-next") }, icon("next")),
         h("div", { class: "visits-when" }, h("h2", { id: "visits-week", text: name }), h("p", { class: "item-sub", id: "visits-range", text: range })),
         !onToday && vui.week !== 0 && h("button", { class: "btn btn-text", type: "button", id: "visits-this-week", onclick: move(0, "visits-next") }, "This week")),
-      can && h("button", { class: "btn btn-filled", type: "button", id: "visits-assign", onclick: () => openForm({ route, opener: "visits-assign", fromVisits: true }) }, icon("plus"), "Assign a visit")),
+      can && h("button", { class: "btn btn-filled", type: "button", id: "visits-assign", onclick: () => openForm({ route, opener: "visits-assign", fromVisits: true }) }, "Assign a visit")),
     !can && h("p", { class: "note visits-note", id: "visits-viewer" }, icon("lock"), VIEWER));
   if (!store.loaded) return add(box, h("p", { class: "muted", text: "Getting your team's work…" }));
 
@@ -230,7 +236,7 @@ export function jobVisits(j, route) {
   if (!visits.length && !can) return null;
   return h("section", { class: "block", id: "job-visits", "aria-labelledby": "job-visits-h" },
     h("div", { class: "block-head" }, h("h2", { id: "job-visits-h" }, "Visits ", h("span", { class: "muted", text: `(${visits.length})` })),
-      can && h("button", { class: "btn btn-outline", type: "button", id: "job-visit-assign", onclick: () => openForm({ jobId: j.id, route, opener: "job-visit-assign" }) }, icon("plus"), "Assign a visit")),
+      can && h("button", { class: "btn btn-outline", type: "button", id: "job-visit-assign", onclick: () => openForm({ jobId: j.id, route, opener: "job-visit-assign" }) }, "Assign a visit")),
     visits.length ? list(visits, route, true) : h("p", { class: "muted", id: "job-visits-none", text: "Nobody is assigned to this job yet." }));
 }
 
@@ -299,7 +305,8 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
     if (old) {
       // Only what was changed here is sent as a change, so someone else's change to the rest is not undone.
       const fields = {};
-      if (p.id !== old.assigneeID) { fields.assigneeID = p.id; fields.assigneeName = p.name; }
+      // Given to someone else: whoever gave it is now the one check-in alerts tell, as on the phones (createdByID).
+      if (p.id !== old.assigneeID) { fields.assigneeID = p.id; fields.assigneeName = p.name; if (me) fields.createdByID = me; }
       if (day !== old.day) fields.day = day;
       if (at !== oldTime) fields.time = at || null;          // cleared: null, so every app knows it was taken off
       if (JSON.stringify(reports) !== JSON.stringify(reportsOf(old))) fields.templates = reports;
@@ -308,7 +315,7 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
       mine = { fields };
     } else {
       id = crypto.randomUUID().toUpperCase();
-      mine = { whole: { jobID: j.id, assigneeID: p.id, assigneeName: p.name, day, templates: reports, note: words, createdBy: personName(me) || store.user?.name || "", createdAt: Date.now(), doneAt: null, ...(at ? { time: at } : {}) } };
+      mine = { whole: { jobID: j.id, assigneeID: p.id, assigneeName: p.name, day, templates: reports, note: words, createdBy: personName(me) || store.user?.name || "", ...(me ? { createdByID: me } : {}), createdAt: Date.now(), doneAt: null, ...(at ? { time: at } : {}) } };
     }
     working = true; submit.disabled = true; say("");
     const said = old ? "The visit was changed." : `Visit assigned to ${p.name} for ${dayLabel(day)}.`;
@@ -352,7 +359,7 @@ function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = f
     h("header", { class: "sheet-top" }, h("h2", { id: "visit-form-title", text: old ? "Change visit" : "Assign a visit" }),
       h("button", { class: "icon-btn", type: "button", id: "visit-close", "aria-label": "Close", title: "Close", onclick: () => { if (!working) d.close(); } }, icon("close"))),
     h("div", { class: "sheet-body" },
-      !fixedJob && !jobs.length ? h("p", { class: "muted", id: "visit-no-jobs", text: "There are no jobs yet. Jobs your team creates in Flyby Reports on a phone or tablet can be given visits here." })
+      !fixedJob && !jobs.length ? h("p", { class: "muted", id: "visit-no-jobs", text: "There are no jobs yet. Jobs your team creates in Anthus on a phone or tablet can be given visits here." })
         : !people.length ? h("p", { class: "muted", text: "There is nobody on the team who can make reports yet." }) : form));
   d.addEventListener("cancel", (ev) => { if (working) ev.preventDefault(); });
   d.addEventListener("close", () => { d.remove(); document.getElementById(opener)?.focus(); });

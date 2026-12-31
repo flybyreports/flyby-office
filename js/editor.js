@@ -491,7 +491,7 @@ function bullets(it) {
       items.length > 1 && h("button", { class: "icon-btn", type: "button", id: `e-${it.id}-rm${n}`, "aria-label": `Remove item ${n + 1}`, title: "Remove item", disabled: !!ed.frozen,
         onclick: () => { items.splice(n, 1); redo(Math.min(n, items.length - 1)); announce("Item removed."); } }, icon("minus"))));
   });
-  return add(wrap, ul, h("button", { class: "btn btn-text add-item", type: "button", id: `e-${it.id}-additem`, disabled: !!ed.frozen, onclick: () => { items.push(""); redo(items.length - 1); } }, icon("plus"), "Add item"));
+  return add(wrap, ul, h("button", { class: "btn btn-text add-item", type: "button", id: `e-${it.id}-additem`, disabled: !!ed.frozen, onclick: () => { items.push(""); redo(items.length - 1); } }, "Add item"));
 }
 
 function photoPart(it) {

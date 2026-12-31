@@ -11,6 +11,7 @@ import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, sta
 import { photoFrame, openPhoto, download, notice, photoAlt } from "./photos.js";
 import { jobVisits, todayLine, dropVisits } from "./visits.js";
 import { jobPayments, todayPayments, paymentSettings, dropPayments } from "./payments.js";
+import { teamTabs, peopleBlock, deleteSetting, activityPage, freshTeam, dropTeam } from "./team.js";
 export { visitsPage } from "./visits.js";
 export { paymentsPage } from "./payments.js";
 
@@ -95,7 +96,7 @@ export function jobsList(route) {
     if (!store.loaded) return add(results, loading());
     if (!jobs.length) {
       return add(results, q ? empty("No jobs match that search", "Try part of the job name, the customer's name or the address.", "search")
-        : empty("No jobs yet", "Jobs your team creates in Flyby Reports on a phone or tablet will be listed here.", "jobs"));
+        : empty("No jobs yet", "Jobs your team creates in Anthus on a phone or tablet will be listed here.", "jobs"));
     }
     for (const j of jobs) {
       const current = route.kind === "job" && route.id === j.id;
@@ -128,7 +129,7 @@ export function reportsList(route) {
   else if (!shown.length) {
     add(items, ui.reportFilter === "drafts" ? empty("No drafts", "Reports your team has started but not yet submitted will be listed here.", "draft")
       : ui.reportFilter === "submitted" ? empty("No submitted reports", "Reports appear here once someone on your team submits them.", "check")
-      : empty("No reports yet", "Reports your team makes in Flyby Reports on a phone or tablet will be listed here, across all jobs.", "reports"));
+      : empty("No reports yet", "Reports your team makes in Anthus on a phone or tablet will be listed here, across all jobs.", "reports"));
   }
   for (const r of shown) {
     const current = route.kind === "report" && route.id === r.id;
@@ -144,26 +145,19 @@ export const reportsFirst = () => { const r = filtered(allReports().filter((x) =
 
 // ---------------------------------------------------------------- Team
 export function teamPage(route) {
-  const t = team();
-  freshSetting(route);
+  const t = team(), admin = t.role === "owner";
+  if (!setting.saving) freshTeam(route);      // who is on the team, and the company's settings (sign-off among them), asked again now and then
   const box = h("div", { class: "page narrow" }, h("header", { class: "page-head" }, h("p", { class: "overline", text: t.name }), h("h1", { text: "Team" }),
-    h("p", { class: "muted", text: "Everyone who can see this company's jobs, photos and reports. People are added and removed in the Flyby Reports app by a team admin." })));
-  const list = h("ul", { class: "people" });
-  for (const m of t.members || []) {
-    list.appendChild(h("li", { class: "person" },
-      h("span", { class: "avatar", "aria-hidden": "true", text: initials(m.name || m.email) }),
-      h("span", { class: "person-main" }, h("span", { class: "item-title", text: (m.name || m.email.split("@")[0]) + (m.id === store.user.id ? " (you)" : "") }), h("span", { class: "item-sub", text: m.email })),
-      h("span", { class: "person-role" }, h("span", { class: "chip chip-draft", text: ROLE_NAMES[m.role] || "Editor" }), h("span", { class: "item-meta", text: ROLE_MEANS[m.role] || "" }))));
-  }
-  for (const email of t.invites || []) {
-    list.appendChild(h("li", { class: "person" },
-      h("span", { class: "avatar avatar-wait", "aria-hidden": "true" }, icon("clock")),
-      h("span", { class: "person-main" }, h("span", { class: "item-title", text: email }), h("span", { class: "item-sub", text: "Invited. They join when they sign in with this email address." })),
-      h("span", { class: "person-role" }, h("span", { class: "chip chip-draft", text: ROLE_NAMES[(t.inviteRoles || {})[email]] || "Editor" }))));
-  }
-  // One "Reports" section: the sign-off setting (when the service knows it) and the company name printed on reports.
+    h("p", { class: "muted", text: admin ? "Everyone who can see this company's jobs, photos and reports. Invite people, change what they can do, and remove people who have left."
+      : "Everyone who can see this company's jobs, photos and reports. A team admin manages who is on the team." })), teamTabs(route));
+  if (admin && route.tab === "activity") return add(box, activityPage(route));
+  // "Team settings": who may delete work (when the service knows the setting). Then one "Reports" section: the sign-off
+  // setting (when the service knows it) and the company name printed on reports.
+  const deleting = deleteSetting(t, route);
   const controls = signoffSetting(t, route), name = reportName(t, route, !!controls);
-  return add(box, list, (controls || name) && add(h("section", { class: "block", id: "team-settings", "aria-labelledby": "team-settings-h" }, h("h2", { id: "team-settings-h", text: "Reports" })), controls, name),
+  return add(box, peopleBlock(t, route),
+    deleting && h("section", { class: "block", id: "team-permissions", "aria-labelledby": "team-permissions-h" }, h("h2", { id: "team-permissions-h", text: "Team settings" }), deleting),
+    (controls || name) && add(h("section", { class: "block", id: "team-settings", "aria-labelledby": "team-settings-h" }, h("h2", { id: "team-settings-h", text: "Reports" })), controls, name),
     paymentSettings(route, () => route.sync()));      // team admins only, and only when the service has payments
 }
 
@@ -186,7 +180,7 @@ function reportName(t, route, below) {
   if (!named.name) return null;
   return h("div", { class: "switch switch-fixed" + (below ? " team-note" : ""), id: "report-name" }, h("span", { class: "switch-words" },
     h("span", { class: "switch-name", text: "Company name on reports" }), h("span", { id: "report-name-value", text: named.name }),
-    h("span", { class: "style-note", id: "report-name-by", text: "A team admin sets this in the Flyby Reports app, under Report look." })));
+    h("span", { class: "style-note", id: "report-name-by", text: "A team admin sets this in the Anthus app, under Report look." })));
 }
 
 // "Require sign-off before sending": one setting for the whole company, the same one the phones show. A team admin
@@ -231,13 +225,6 @@ function signoffSetting(t, route) {
   } });
   return add(box, h("label", { class: "switch", for: "signoff-switch" }, words(), input, h("span", { class: "switch-track", "aria-hidden": "true" })),
     setting.problem && h("p", { class: "note note-warn team-note", role: "alert", id: "signoff-problem" }, icon("warn"), setting.problem));
-}
-// An admin can change the setting on a phone at any time, so opening the Team page asks the service what it is now.
-function freshSetting(route) {
-  if (!route || setting.saving || Date.now() - setting.asked < 15_000) return;
-  setting.asked = Date.now();
-  const teamId = store.teamId, was = JSON.stringify([team()?.requireSignoff]);
-  refreshPlan().then(() => { if (store.teamId === teamId && !setting.saving && was !== JSON.stringify([team()?.requireSignoff])) route.redraw(); }, () => {});
 }
 export const initials = (s) => String(s || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
 
@@ -410,8 +397,8 @@ export function reportPage(route) {
       } }, icon("draft"), "Edit"));
     } else {
       add(box, h("p", { class: "note lock-note", id: "lock-note" }, icon("lock"), submitted
-        ? "This report has been submitted and can't be changed here; to change it, reopen it as a draft in the Flyby Reports app on your phone or tablet."
-        : "This report has been signed off and can't be changed here; to change it, remove the sign-off in the Flyby Reports app on your phone or tablet."));
+        ? "This report has been submitted and can't be changed here; to change it, reopen it as a draft in the Anthus app on your phone or tablet."
+        : "This report has been signed off and can't be changed here; to change it, remove the sign-off in the Anthus app on your phone or tablet."));
     }
   }
   if (submitted && !editing) add(box, pdfNote);
@@ -493,7 +480,7 @@ function teamOnly(r) {
 export const editingId = () => editor.openId();
 export const editingOnScreen = (reportId, within) => editor.onScreen(reportId, within);
 export const leaveEditing = () => editor.leavePage();
-export const dropEditing = () => { editor.drop(); sending.drop(); dropVisits(); dropPayments(); };
+export const dropEditing = () => { editor.drop(); sending.drop(); dropVisits(); dropPayments(); dropTeam(); };
 export const refreshSending = () => sending.refresh();
 export const unsavedEdits = () => editor.unsaved();
 // New data arrived while the editor is showing: the boxes update themselves; the Team only panel is rebuilt.

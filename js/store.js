@@ -71,6 +71,32 @@ export function keepSignoff(teamId, value) {
   if (typeof value === "boolean") mine.requireSignoff = value; else delete mine.requireSignoff;
 }
 
+// Takes what the service now says about the company that is showing (a reply from /me or from a team admin route,
+// which answer the same way): its people, invites, roles, primary owner, plan and settings. Returns false when the
+// person is no longer in that company.
+export function keepTeam(me) {
+  const teamId = store.teamId, fresh = ((me && me.teams) || []).find((x) => x.id === teamId), mine = store.teams.find((x) => x.id === teamId);
+  if (!fresh || !mine) return false;
+  for (const k of Object.keys(mine)) if (!(k in fresh)) delete mine[k];
+  Object.assign(mine, fresh);
+  return true;
+}
+// Who is on the team, who is invited and what they may do, asked again (an admin on a phone can change any of it).
+// Resolves true when something on the Team page is different.
+export async function refreshTeam() {
+  const teamId = store.teamId, t = team();
+  const was = JSON.stringify(t && [t.members, t.invites, t.inviteRoles, t.ownerId, t.role, t.teamSettings, t.requireSignoff]);
+  const me = await api.me();
+  if (teamId !== store.teamId || !keepTeam(me)) return false;
+  const now = team();
+  return was !== JSON.stringify([now.members, now.invites, now.inviteRoles, now.ownerId, now.role, now.teamSettings, now.requireSignoff]);
+}
+// "Editors can delete photos and reports": a team setting (on unless an admin turns it off). An editor may not delete
+// photos, reports, jobs, scans or visits while it is off; the service refuses such a delete with "admins_only_delete".
+export const knowsTeamSettings = (t = team()) => !!t && !!t.teamSettings && typeof t.teamSettings.editorsCanDelete === "boolean";
+export const canDeleteWork = (t = team()) => !!t && t.role !== "viewer" && (t.role === "owner" || !knowsTeamSettings(t) || t.teamSettings.editorsCanDelete);
+export const isPrimaryOwner = (id, t = team()) => !!t && !!t.ownerId && t.ownerId === id;
+
 // Asks the service again who is paying (a plan can start or end while this page is open) and whether the company
 // requires sign-off (an admin can change that on a phone at any time), and keeps the answers.
 // Only the plan, the free report and that setting are taken: the company that is showing never changes underneath the page.
@@ -205,6 +231,8 @@ export function recentActivity(days = 7) {
 //   templates     the names of the reports to complete, a list of words (built-in checklists: see CHECKLISTS)
 //   note          up to 300 characters
 //   createdBy     the name of whoever assigned it
+//   createdByID   the account id of whoever assigned it (or last gave it to someone else); left out when not known,
+//                 and the service then keeps the one it has. Check-in alerts tell this person.
 //   createdAt     when (milliseconds)
 //   doneAt        when it was marked done (milliseconds), or null while it is still to do
 //   time          optional: "HH:mm" (24-hour), the job's own clock time. Missing, null or anything else = any time
@@ -273,6 +301,14 @@ export async function saveVisit(id, data, base, remove = false) {
   if (c) {
     if (c.deleted) dropRecord("visit", id); else putRecord(c);
     return { ok: false, conflict: true, theirs: c.deleted ? null : c, seq: c.seq || 0 };
+  }
+  // Deleting is admin-only in this company (an admin turned "Editors can delete photos and reports" off): the visit
+  // stays, and the service sends its stored copy back.
+  const no = (got.refused || []).find((x) => x.kind === "visit" && x.id === id);
+  if (no) {
+    if (no.record && !no.record.deleted) putRecord(no.record);
+    if (no.code === "admins_only_delete" && team()) team().teamSettings = { ...(team().teamSettings || {}), editorsCanDelete: false };
+    return { ok: false, refused: no.error || "That wasn't saved.", code: no.code || "" };
   }
   const saved = (got.saved || []).find((x) => x.kind === "visit" && x.id === id);
   if (remove) dropRecord("visit", id);

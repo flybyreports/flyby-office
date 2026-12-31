@@ -1,6 +1,6 @@
 // The Team page's people and activity: who is on the team, pending invites, and (for team admins) inviting people,
 // changing roles, signing people out of all devices, handing the company over, removing people, the
-// "Editors can delete photos and reports" setting and the company's activity log.
+// "Editors can delete job content" setting and the company's activity log.
 // Only team admins (role "owner", shown as Admin) get any of the controls; everyone else sees the list as it is.
 // The service checks every one of these again, so a control shown by mistake can never do more than the person may.
 
@@ -339,8 +339,9 @@ function askLeave(m, route) {
     } });
 }
 
-// ---------------------------------------------------------------- "Editors can delete photos and reports"
-const DELETE_NAME = "Editors can delete photos and reports", DELETE_MEANS = "When this is off, only admins can delete photos, reports, jobs, scans and visits.";
+// ---------------------------------------------------------------- "Editors can delete job content"
+// Renamed (owner, 31 Dec 2026; was "Editors can delete photos and reports"): the same setting, the same behavior.
+const DELETE_NAME = "Editors can delete job content", DELETE_MEANS = "When off, only admins can delete jobs, visits, photos and videos, reports and scanned docs. Editors can still change what's in a report.";
 const del = { saving: false, problem: "", team: "" };
 export function deleteSetting(t, route) {
   if (!knowsTeamSettings(t)) return null;
@@ -360,7 +361,7 @@ export function deleteSetting(t, route) {
       if (typeof now !== "boolean") throw new Error("");
       const mine = store.teams.find((x) => x.id === teamId);
       if (mine) mine.teamSettings = { ...(mine.teamSettings || {}), ...got.settings };
-      const said = now ? "Editors can now delete photos and reports." : "Now only admins can delete photos and reports.";
+      const said = now ? "Editors can now delete job content." : "Now only admins can delete job content.";
       notice(said); announce(said);
     } catch (e) {
       del.saving = false;

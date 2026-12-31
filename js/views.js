@@ -9,7 +9,7 @@ import * as editor from "./editor.js";
 import * as sending from "./send.js";
 import { h, add, icon, time, date, dayName, when, fullWhen, count, announce, statusChip, approvalWords, approvalLine, earlierWords } from "./dom.js";
 import { photoFrame, openPhoto, download, notice, photoAlt } from "./photos.js";
-import { jobVisits, todayLine, dropVisits } from "./visits.js";
+import { jobVisits, todayLine, dropVisits, assignVisit } from "./visits.js";
 import { jobPayments, todayPayments, paymentSettings, dropPayments } from "./payments.js";
 import { teamTabs, peopleBlock, deleteSetting, activityPage, freshTeam, dropTeam } from "./team.js";
 export { visitsPage } from "./visits.js";
@@ -17,7 +17,7 @@ export { paymentsPage } from "./payments.js";
 
 // Things the page remembers while it is open (not saved anywhere).
 export const has = { job: (id) => !!job(id), report: (id) => !!report(id) };
-export const ui = { jobSearch: "", reportFilter: "all", pdf: new Map(), confirmOff: "", askApproval: "" };      // askApproval: the job whose "Ask the client to approve" is switched on, before its link is created
+export const ui = { jobSearch: "", reportFilter: "all", pdf: new Map(), confirmOff: "", askApproval: "", showLink: "", todayRange: "today" };      // todayRange: "today" | "week" (Last 7 days)      // askApproval: the job whose "Ask the client to approve" is switched on, before its link is created
 
 const empty = (title, text, name = "photo") => h("div", { class: "empty" }, icon(name), h("p", { class: "empty-title", text: title }), h("p", { text }));
 const paneHead = (title, ...more) => h("header", { class: "pane-head" }, h("p", { class: "overline", text: team()?.name || "" }), h("h1", { text: title }), ...more);
@@ -27,11 +27,18 @@ const reportTitle = (r) => r.data.title || "Untitled report";
 
 // ---------------------------------------------------------------- Today
 export function todayList(route) {
-  const box = h("div", {}, paneHead("Today", h("p", { class: "muted", text: "New photos and reports from the last 7 days. This list updates by itself." })));
+  // Owner's Office review (31 Dec): Today shows today (this computer's day, as on the phones); "Last 7 days" shows the week.
+  const week = ui.todayRange === "week";
+  const pick = (range) => () => { if (ui.todayRange === range) return; ui.todayRange = range; route.redraw(`today-range-${range}`); announce(range === "week" ? "Showing the last 7 days." : "Showing today."); };
+  const switcher = h("div", { class: "segs today-switch", role: "group", "aria-label": "Show" },
+    [["today", "Today"], ["week", "Last 7 days"]].map(([range, label]) =>
+      h("button", { class: "seg" + (ui.todayRange === range ? " is-on" : ""), type: "button", id: `today-range-${range}`, "aria-pressed": ui.todayRange === range ? "true" : "false", onclick: pick(range) }, icon("check", "seg-check"), label)));
+  const box = h("div", {}, paneHead("Today", h("p", { class: "muted", text: week ? "New photos and reports from the last 7 days. This list updates by itself." : "New photos and reports from your team today. This list updates by itself." }), switcher));
   if (!store.loaded) return add(box, loading());
   add(box, todayLine());      // "3 visits today, 1 done", only on a day that has visits
   add(box, todayPayments());  // what the company is still owed, only while payments show (the phones' Home card)
-  const events = recentActivity(7);
+  const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+  const events = recentActivity(7).filter((e) => week || e.at >= midnight.getTime());
   const days = new Map();
   for (const e of events) {
     const k = dayName(e.at);
@@ -41,8 +48,13 @@ export function todayList(route) {
     jobs.get(e.jobId).push(e);
   }
   if (!days.has("Today")) {
-    add(box, h("section", { class: "day" }, h("h2", { class: "day-name", text: "Today" }),
-      empty("Nothing new yet today", "Photos your team takes and reports they start or submit will appear here as they come in.", "today")));
+    // Not a dead end: somewhere to go next (Assign a visit for those who can, View jobs for everyone).
+    const next = h("div", { class: "actions empty-actions" },
+      canChange() && h("button", { class: "btn btn-filled", type: "button", id: "today-assign", onclick: () => assignVisit(route, "today-assign") }, "Assign a visit"),
+      h("a", { class: canChange() ? "btn btn-outline" : "btn btn-filled", id: "today-jobs", href: "#/jobs" }, "View jobs"));
+    const none = empty("No activity today", "Photos and reports from your team will appear here.", "today");
+    none.appendChild(next);
+    add(box, h("section", { class: "day" }, h("h2", { class: "day-name", text: "Today" }), none));
   }
   for (const [day, jobs] of days) {
     const section = h("section", { class: "day" }, h("h2", { class: "day-name", text: day }));
@@ -281,7 +293,7 @@ export function jobPage(route) {
 
 // The client link for a job: whether one exists, how often it was opened, and the three things you can do with it.
 function clientLink(j, route) {
-  const box = h("section", { class: "card client-link", "aria-labelledby": "cl-title" }, h("h2", { id: "cl-title" }, icon("link"), "Client link"));
+  const box = h("section", { class: "card client-link", "aria-labelledby": "cl-title" }, h("h2", { id: "cl-title" }, icon("link"), "Share with client"));
   const act = async (work, said) => {
     try { await work(); await loadShares(); announce(said); }
     catch (e) {
@@ -298,10 +310,10 @@ function clientLink(j, route) {
     h("input", { type: "checkbox", role: "switch", id: "cl-ask", checked: on, "aria-describedby": "cl-ask-means", onchange: (ev) => onchange(ev.target.checked, ev.target) }), h("span", { class: "switch-track", "aria-hidden": "true" }));
   if (store.shares === null) return add(box, h("p", { class: "muted", text: "Checking for a client link…" }));
   const s = shareFor(j.id);
-  const viewerNote = !canChange() && h("p", { class: "note" }, icon("lock"), "Your role is Viewer, so you can look at client links but not create them or switch them off. Ask a team admin or editor.");
+  const viewerNote = !canChange() && h("p", { class: "note" }, icon("lock"), "Your role is Viewer, so you can look at client links but not share a job or stop sharing it. Ask a team admin or editor.");
   if (!s) {
     return add(box,
-      h("p", { class: "status-line" }, h("span", { class: "chip chip-draft", text: "Off" }), "This job has no client link."),
+      h("p", { class: "status-line" }, h("span", { class: "chip chip-draft", text: "Link off" }), "This job has no client link."),
       h("p", { class: "muted", text: "A client link is a web page your client opens without an account. It shows this job's submitted reports and their photos. Drafts stay with your team." }),
       canChange() && askSwitch(ui.askApproval === j.id, (on) => { ui.askApproval = on ? j.id : ""; }),
       canChange() && h("div", { class: "actions" }, h("button", { class: "btn btn-filled", type: "button", id: "cl-create",
@@ -312,11 +324,15 @@ function clientLink(j, route) {
         } }, icon("link"), "Create client link")),
       viewerNote);
   }
+  // Owner's Office review (31 Dec): the status stays in view ("Link active"); views and the last opening are secondary;
+  // the address itself is behind "Show link" (Copy link and Preview cover the usual needs).
   const opened = s.opened ? `Opened ${count(s.opened, "time")}${s.last_opened_at ? `, last on ${fullWhen(s.last_opened_at)}` : ""}` : "Not opened yet";
   const field = h("input", { class: "field", id: "cl-url", type: "text", readonly: true, value: s.url, onfocus: (ev) => ev.target.select() });
+  const shown = ui.showLink === j.id;
   add(box,
-    h("p", { class: "status-line" }, h("span", { class: "chip chip-ok" }, icon("check"), "On"), h("strong", { text: opened }), s.created_at ? ` · Created ${date(s.created_at)}` : ""),
-    h("div", { class: "search" }, h("label", { for: "cl-url", text: "Link to send to your client" }), field),
+    h("p", { class: "status-line" }, h("span", { class: "chip chip-ok", id: "cl-status" }, icon("check"), "Link active"),
+      h("span", { class: "muted small", id: "cl-opened", text: opened + (s.created_at ? ` · Created ${date(s.created_at)}` : "") })),
+    shown && h("div", { class: "search" }, h("label", { for: "cl-url", text: "Link to send to your client" }), field),
     h("p", { class: "muted small", text: s.all_photos ? "Shows this job's submitted reports and all of the job's photos." : "Shows this job's submitted reports and the photos in them. Drafts stay with your team." }));
   // Where the client's approval stands, and (until they approve) the choice to ask for it.
   const ap = linkApproval(s), target = report(linkAsksFor(s));
@@ -336,21 +352,25 @@ function clientLink(j, route) {
   }
   const actions = h("div", { class: "actions" },
     h("button", { class: "btn btn-filled", type: "button", id: "cl-copy", onclick: async () => {
-      try { await navigator.clipboard.writeText(s.url); } catch { field.focus(); field.select(); try { document.execCommand("copy"); } catch { /* the link is selected; Ctrl+C or Cmd+C copies it */ } }
-      notice("Link copied. Paste it into an email or message to your client.");
-    } }, icon("copy"), "Copy link"));
+      try { await navigator.clipboard.writeText(s.url); notice("Link copied. Paste it into an email or message to your client."); }
+      catch { ui.showLink = j.id; route.redraw("cl-url"); notice("Select the link and copy it with Ctrl+C or Cmd+C."); }
+    } }, icon("copy"), "Copy link"),
+    // Preview: the client's page as they see it, without counting as their opening (preview_url; older links have none).
+    s.preview_url && h("a", { class: "btn btn-outline", id: "cl-preview", href: s.preview_url, target: "_blank", rel: "noopener" }, "Preview"),
+    h("button", { class: "btn btn-text", type: "button", id: "cl-show", "aria-expanded": shown ? "true" : "false",
+      onclick: () => { ui.showLink = shown ? "" : j.id; route.redraw(shown ? "cl-show" : "cl-url"); } }, shown ? "Hide link" : "Show link"));
   if (canChange()) {
     if (ui.confirmOff === j.id) {
-      add(box, actions, h("div", { class: "confirm", role: "group", "aria-label": "Switch off the client link?" },
-        h("p", {}, h("strong", { text: "Switch off this client link? " }), "It stops working at once for anyone who has it. If you create a link again later it will be a new address."),
+      add(box, actions, h("div", { class: "confirm", role: "group", "aria-label": `Stop sharing ${j.data.name || "this job"}?` },
+        h("p", {}, h("strong", { text: `Stop sharing ${j.data.name || "this job"}? ` }), "The link, its photos and its downloads stop working right away. Sharing again makes a new link."),
         h("div", { class: "actions" },
-          h("button", { class: "btn btn-danger", type: "button", id: "cl-off-yes", onclick: (ev) => { ev.currentTarget.disabled = true; act(() => api.removeShare(store.teamId, j.id), "The client link was switched off."); } }, "Switch it off"),
-          h("button", { class: "btn btn-outline", type: "button", id: "cl-off-no", onclick: () => { ui.confirmOff = ""; route.redraw(); } }, "Keep it on"))));
+          h("button", { class: "btn btn-danger", type: "button", id: "cl-off-yes", onclick: (ev) => { ev.currentTarget.disabled = true; act(() => api.removeShare(store.teamId, j.id), "Sharing stopped. The link no longer works."); } }, "Stop sharing"),
+          h("button", { class: "btn btn-outline", type: "button", id: "cl-off-no", onclick: () => { ui.confirmOff = ""; route.redraw(); } }, "Keep sharing"))));
       return box;
     }
     // Approved, and the report has changed since: the same link can ask the client again.
     if (ap && ap.state === "earlier" && target && canAskAgain(target)) add(actions, sending.askAgainButton(target, route, "cl-ask-again"));
-    add(actions, h("button", { class: "btn btn-outline", type: "button", id: "cl-off", onclick: () => { ui.confirmOff = j.id; route.redraw("cl-off-yes"); } }, "Switch off"));
+    add(actions, h("button", { class: "btn btn-outline push-end", type: "button", id: "cl-off", onclick: () => { ui.confirmOff = j.id; route.redraw("cl-off-no"); } }, "Stop sharing"));
   }
   return add(box, actions, viewerNote);
 }

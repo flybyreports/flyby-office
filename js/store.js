@@ -91,7 +91,7 @@ export async function refreshTeam() {
   const now = team();
   return was !== JSON.stringify([now.members, now.invites, now.inviteRoles, now.ownerId, now.role, now.teamSettings, now.requireSignoff]);
 }
-// "Editors can delete photos and reports": a team setting (on unless an admin turns it off). An editor may not delete
+// "Editors can delete job content": a team setting (on unless an admin turns it off). An editor may not delete
 // photos, reports, jobs, scans or visits while it is off; the service refuses such a delete with "admins_only_delete".
 export const knowsTeamSettings = (t = team()) => !!t && !!t.teamSettings && typeof t.teamSettings.editorsCanDelete === "boolean";
 export const canDeleteWork = (t = team()) => !!t && t.role !== "viewer" && (t.role === "owner" || !knowsTeamSettings(t) || t.teamSettings.editorsCanDelete);
@@ -302,7 +302,7 @@ export async function saveVisit(id, data, base, remove = false) {
     if (c.deleted) dropRecord("visit", id); else putRecord(c);
     return { ok: false, conflict: true, theirs: c.deleted ? null : c, seq: c.seq || 0 };
   }
-  // Deleting is admin-only in this company (an admin turned "Editors can delete photos and reports" off): the visit
+  // Deleting is admin-only in this company (an admin turned "Editors can delete job content" off): the visit
   // stays, and the service sends its stored copy back.
   const no = (got.refused || []).find((x) => x.kind === "visit" && x.id === id);
   if (no) {

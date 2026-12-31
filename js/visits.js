@@ -156,29 +156,29 @@ function row(v, route, onJob) {
 const list = (visits, route, onJob = false) => h("ul", { class: "visit-list" }, visits.map((v) => row(v, route, onJob)));
 
 // ---------------------------------------------------------------- The Visits page: today, or the week ahead
-// "Today": what is not done from earlier days, then today. "This week": the same, then today and the six days after
+// "Today": what is not done from earlier days, then today. "Next 7 days" (owner, 31 Dec; was "This week"): the same, then today and the six days after
 // it, by day and then by person (days with nobody assigned are left out). The arrows step seven days at a time from
-// today: week N is today + 7×N and the six days after it, so no two weeks ever overlap (N = 0 is "This week").
+// today: week N is today + 7×N and the six days after it, so no two weeks ever overlap (N = 0 is "Next 7 days").
 export function visitsPage(route) {
   const t = team(), today = localDay(), can = canChange(), onToday = vui.mode === "today";
   const start = addDays(today, onToday ? 0 : vui.week * 7), end = addDays(start, 6);
-  const name = onToday ? "Today" : vui.week === 0 ? "This week" : vui.week === 1 ? "Next week" : vui.week === -1 ? "Last week" : `Week of ${dayLabel(start)}`;
+  const name = onToday ? "Today" : vui.week === 0 ? "Next 7 days" : vui.week === -1 ? "Previous 7 days" : `7 days from ${words(start, { month: "short", day: "numeric" })}`;
   const range = onToday ? words(today, { weekday: "long", month: "long", day: "numeric", year: "numeric" })
     : `${words(start, { weekday: "short", month: "short", day: "numeric" })} to ${words(end, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}`;
   const move = (by, focus) => () => { vui.week = by === 0 ? 0 : vui.week + by; vui.confirm = ""; route.redraw(focus); announce(document.getElementById("visits-week").textContent); };
   const show = (mode) => () => { if (vui.mode === mode) return; vui.mode = mode; vui.week = 0; vui.confirm = ""; route.redraw(`visits-mode-${mode}`); announce(document.getElementById("visits-week").textContent); };
-  const modes = [["today", "Today"], ["week", "This week"]].map(([mode, label]) =>
+  const modes = [["today", "Today"], ["week", "Next 7 days"]].map(([mode, label]) =>
     h("button", { class: "seg" + (vui.mode === mode ? " is-on" : ""), type: "button", id: `visits-mode-${mode}`, "aria-pressed": vui.mode === mode ? "true" : "false", onclick: show(mode) }, icon("check", "seg-check"), label));
   const box = h("div", { class: "page visits-page" },
     h("header", { class: "page-head" }, h("p", { class: "overline", text: t.name }), h("h1", { text: "Visits" }),
       h("p", { class: "muted", text: "Who is going to which job on which day, and the reports to complete there. A time of day is optional." })),
     h("div", { class: "segs visits-switch", role: "group", "aria-label": "Show" }, modes),
     h("div", { class: "visits-bar" },
-      h("div", { class: "visits-weeks", role: "group", "aria-label": onToday ? "Day" : "Week" },
-        !onToday && h("button", { class: "icon-btn", type: "button", id: "visits-prev", "aria-label": "Previous week", title: "Previous week", onclick: move(-1, "visits-prev") }, icon("back")),
-        !onToday && h("button", { class: "icon-btn", type: "button", id: "visits-next", "aria-label": "Next week", title: "Next week", onclick: move(1, "visits-next") }, icon("next")),
+      h("div", { class: "visits-weeks", role: "group", "aria-label": onToday ? "Day" : "7 days" },
+        !onToday && h("button", { class: "icon-btn", type: "button", id: "visits-prev", "aria-label": "7 days earlier", title: "7 days earlier", onclick: move(-1, "visits-prev") }, icon("back")),
+        !onToday && h("button", { class: "icon-btn", type: "button", id: "visits-next", "aria-label": "7 days later", title: "7 days later", onclick: move(1, "visits-next") }, icon("next")),
         h("div", { class: "visits-when" }, h("h2", { id: "visits-week", text: name }), h("p", { class: "item-sub", id: "visits-range", text: range })),
-        !onToday && vui.week !== 0 && h("button", { class: "btn btn-text", type: "button", id: "visits-this-week", onclick: move(0, "visits-next") }, "This week")),
+        !onToday && vui.week !== 0 && h("button", { class: "btn btn-text", type: "button", id: "visits-this-week", onclick: move(0, "visits-next") }, "Back to next 7 days")),
       can && h("button", { class: "btn btn-filled", type: "button", id: "visits-assign", onclick: () => openForm({ route, opener: "visits-assign", fromVisits: true }) }, "Assign a visit")),
     !can && h("p", { class: "note visits-note", id: "visits-viewer" }, icon("lock"), VIEWER));
   if (!store.loaded) return add(box, h("p", { class: "muted", text: "Getting your team's work…" }));
@@ -207,7 +207,7 @@ export function visitsPage(route) {
     return box;
   }
   // Today and this week: what is still open from earlier days is called out first (from any week, so nothing is
-  // forgotten). Then today (on "This week", each day ahead that has visits). On "This week" the last six days
+  // forgotten). Then today (on "Next 7 days", each day ahead that has visits). On "Next 7 days" the last six days
   // follow, with what was done on them.
   const late = all.filter(isLate);
   if (late.length) {
@@ -251,6 +251,8 @@ export function todayLine() {
 // ---------------------------------------------------------------- Assign a visit / Change visit
 // From the Visits page the job is chosen in the form; from a job's page it is that job. With `visitId` the form
 // changes that visit (its job stays).
+/// "Assign a visit" from another page (Today's empty state): the same form, for any job.
+export const assignVisit = (route, opener) => openForm({ route, opener });
 function openForm({ jobId = "", visitId = "", route, opener = "", fromVisits = false }) {
   if (document.getElementById("visit-form-sheet") || !store.loaded) return;      // the jobs are not here until the first pull has finished
   const was = visitId ? visit(visitId) : null;

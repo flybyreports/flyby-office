@@ -275,8 +275,8 @@ export async function make(m, assets) {
     }
   }
   doc.setTitle(m.reportTitle || "Report");
-  doc.setCreator("Flyby Reports");
-  doc.setProducer("Flyby Reports");
+  doc.setCreator("Anthus");
+  doc.setProducer("Anthus");
   const bytes = await doc.save();
   return { bytes, pages };
 }

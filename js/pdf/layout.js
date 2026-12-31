@@ -32,7 +32,7 @@ export function layout(m, measure) {
   // words on white, `onBand` is the color of words printed on the header.
   const colour = parse(m.colour) || parse(STANDARD);
   const band = hex(colour), brand = hex(ink(colour)), onBand = hex(textOn(colour)), wash = hex(tint(colour));
-  const style = m.style, cover = m.cover, company = m.company || "", firm = company || "Flyby Reports", job = m.job;
+  const style = m.style, cover = m.cover, company = m.company || "", firm = company || "Anthus", job = m.job;
   // The page the report proper starts on: 2 when there is a cover page in front.
   const firstBody = cover.on ? 2 : 1;
   const pages = [];

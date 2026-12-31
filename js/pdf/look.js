@@ -42,7 +42,7 @@ export const companyName = (look, teamName) => (look && typeof look.company === 
 // ---- The company's report color. Colors here are [red, green, blue], each from 0 to 1. ----
 // Whatever is chosen, the report stays readable: words on the color turn black when the color is light, and
 // colored words on white are darkened until they pass the text contrast standard (4.5 to 1).
-export const STANDARD = "4F378B";
+export const STANDARD = "2B2B2B";      // neutral charcoal until an admin chooses, as on the phones (ReportColour.standard)
 export function parse(hex) {
   const h = String(hex ?? "").replace(/[#\s]/g, "");
   if (!/^[0-9a-fA-F]{6}$/.test(h)) return null;
